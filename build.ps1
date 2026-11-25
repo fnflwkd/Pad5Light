@@ -1,4 +1,4 @@
-﻿param([string]$DistPath = 'dist-1.0', [string]$PythonExe = '.venv/Scripts/python.exe')
+﻿param([string]$DistPath = 'dist-1.1', [string]$PythonExe = '.venv/Scripts/python.exe')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force reports | Out-Null
@@ -9,15 +9,10 @@ if (!(Test-Path -LiteralPath $PythonExe)) {
 }
 & $PythonExe -m pip install -r requirements-build.txt
 if ($LASTEXITCODE -ne 0) { throw '의존성 설치 실패' }
-$driverMetadata = Get-Content vendor/driver-components.json -Raw | ConvertFrom-Json
-foreach ($component in @('vigem','hidhide')) {
-    $item = $driverMetadata.$component
-    $installer = Join-Path "vendor/$component" $item.filename
-    if (!(Test-Path -LiteralPath $installer)) { throw "Missing build dependency: $installer. See README.md." }
-    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $item.sha256) { throw "Installer hash mismatch: $installer" }
-}
 & "$PSScriptRoot/native/build-vigem.ps1" -PythonExe $PythonExe
 if ($LASTEXITCODE -ne 0) { throw 'Xbox native client build failed' }
+& $PythonExe -m unittest discover -v
+if ($LASTEXITCODE -ne 0) { throw '테스트 실패' }
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:exe /out:ProcessCapture.exe '.\native\ProcessCapture.cs'
 if ($LASTEXITCODE -ne 0) { throw 'Process capture helper build failed' }
 & $PythonExe -m PyInstaller --noconfirm --clean --onedir --windowed --name DS5Light --distpath $DistPath --icon 'assets/dslight.ico' --add-data 'assets;assets' --add-data 'vendor;vendor' --add-binary 'ProcessCapture.exe;.' --exclude-module matplotlib --exclude-module pandas --exclude-module torch --exclude-module IPython app.py
@@ -30,7 +25,8 @@ Get-ChildItem -LiteralPath $ds5Internal -File | Where-Object { $_.Name -eq 'ucrt
 }
 & $PythonExe package_notices.py --exe "$DistPath/DS5Light/DS5Light.exe" --target "$DistPath/DS5Light/THIRD_PARTY"
 if ($LASTEXITCODE -ne 0) { throw '라이선스 고지 준비 실패' }
-Copy-Item CHANGELOG_100.txt,LICENSE.txt,LICENSE_EN.txt,README.txt,README_KO.txt,default_config.json,SOURCES.md -Destination "$DistPath/DS5Light"
+Copy-Item CHANGELOG_110.txt,CHANGELOG_100.txt,LICENSE.txt,LICENSE_EN.txt,README.txt,SETUP.md,SETUP_KO.md,DISTRIBUTION_POLICY_KO.md,default_config.json,README_KO.txt,SOURCES.md -Destination "$DistPath/DS5Light"
+Copy-Item REMAPPING_KO.md,XBOX_KO.txt,DEVICE_SETTINGS_KO.txt -Destination "$DistPath/DS5Light"
 
 Copy-Item -Recurse -Force studio-presets -Destination "$DistPath/DS5Light"
 

@@ -1,5 +1,6 @@
 """Engine-scoped intent, physical binding and RAM AH checks outside the DSP loop."""
 import threading
+import time
 from studio_slots import devices, run_device, SnapshotChanged
 from device_binding import resolve_hid, select_output
 from process_list import process_identity
@@ -31,7 +32,7 @@ class RuntimeGuard:
             selected=matches[0] if len(matches)==1 else {'path':self.preferred}
         row=resolve_hid(rows,selected)
         if row is None:
-            self.connection='absent' if not rows else 'unknown'
+            self.connection='absent' if not rows else 'unknown';self.observed_at=time.monotonic()
             if not rows and self.output is not None:
                 raise DeviceTemporarilyAbsent('Selected Studio device temporarily absent')
             raise RuntimeError('Selected Studio device absent or ambiguous; refresh selection')
@@ -59,6 +60,7 @@ class RuntimeGuard:
                     self.stop.wait(self.RECONNECT_INTERVAL)
         finally:self.reconnect_waiting.clear()
     def _refresh(self):
+        observed_at=time.monotonic()
         row=self.resolve()
         if self.pid and process_identity(self.pid)!=self.process:
             self.stop.set();raise RuntimeError('Selected process exited or identity changed')
@@ -68,19 +70,19 @@ class RuntimeGuard:
             # A metadata race cannot discard a confirmed OFF or authorize ON.
             if exc.ah == 0:
                 with self.lock:
-                    self.ah=0;self.last_ah=0;self.profile=None;self.revision+=1
+                    self.ah=0;self.last_ah=0;self.profile=None;self.revision+=1;self.observed_at=observed_at
             raise
         self.check()
         with self.lock:
             if self.profile!=result['profile']:self.revision+=1
             self.profile=result['profile'];self.ah=result['ah'];self.last_ah=self.ah
-            self.connection='confirmed';self.error=None
+            self.connection='confirmed';self.error=None;self.observed_at=observed_at
         return result
     def before_output(self,rows,name=None):
         with self.query_lock:return self._before_output(rows,name)
     def _before_output(self,rows,name=None):
         # Every legacy reopen must obtain new AH/identity evidence.
-        self.ah=None;self.revision+=1;self.connection='unknown'
+        self.ah=None;self.revision+=1;self.connection='unknown';self.observed_at=time.monotonic()
         for attempt in range(3):
             try:self.refresh();break
             except Exception:

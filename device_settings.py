@@ -1,4 +1,4 @@
-"""On-demand controls for the audited original Studio 1.42 protocol."""
+"""On-demand controls for the audited Studio 1.42.0–1.44.1 protocols."""
 import json
 import math
 import time
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from datetime import datetime,timezone
 from common_remap import CommonRemap
+from firmware_compat import require,require_schema,saved_info
 
 OPTIONS={'polling':(9,0,2),'idle_minutes':(6,5,60),'never_disconnect':(7,0,1)}
 
@@ -27,7 +28,7 @@ def set_option(c,expected,key,value):
     if key not in OPTIONS:raise ValueError('지원하지 않는 설정')
     field,low,high=OPTIONS[key]
     if type(value) is not int or not low<=value<=high:raise ValueError('설정값 범위 오류')
-    if c.studio.firmware()!='1.42.0':raise ValueError('설정 쓰기는 검토된 원본 Studio 1.42.0에서 지원합니다.')
+    require(c.studio.firmware())
     before=read_options(c)
     if before['profile']!=expected or key not in before['values']:raise RuntimeError('장치 상태 변경 또는 조회 실패 · 다시 조회하세요.')
     if before['values'][key]!=value:
@@ -57,7 +58,7 @@ def save_current(c,expected,folder,progress=lambda message:None,changes=None,*,p
     from temporary_remap import pending
     if pending(path):raise RuntimeError('임시 리맵을 복원하거나 Pico에 저장한 뒤 프로필을 저장하세요.')
     changes=dict(changes or {});encoded=encode_settings(changes)
-    if c.studio.firmware()!='1.42.0':raise ValueError('프로필 저장은 검토된 원본 Studio 1.42.0에서 지원합니다.')
+    firmware=require(c.studio.firmware())
     index=expected.get('index') if expected else None
     if type(index) is not int or not 0<=index<32:raise ValueError('현재 저장 슬롯을 먼저 확인하세요.')
     if c.studio.profile()!=expected:raise RuntimeError('현재 프로필이 변경되었습니다. 다시 조회하세요.')
@@ -88,9 +89,11 @@ def save_current(c,expected,folder,progress=lambda message:None,changes=None,*,p
         if slot is None:ensure_profile()
         return result
     info=reader.info(index)
-    if not info['valid'] or info['version']!=19:raise ValueError('현재 슬롯의 저장 형식을 확인할 수 없습니다.')
+    if not info['valid']:raise ValueError('현재 슬롯의 저장 형식을 확인할 수 없습니다.')
+    require_schema(firmware,info['version'])
     progress('현재 슬롯 원본 백업 읽는 중')
     old=read_body(index,0,18,'1/7 저장 슬롯 백업 읽기');current=read_body(None,18,36,'2/7 현재 설정 백업 읽기')
+    expected_info=saved_info(info,current,firmware)
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     backup=folder/('profile-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'.json')
     with backup.open('x',encoding='utf-8') as stream:
@@ -117,7 +120,7 @@ def save_current(c,expected,folder,progress=lambda message:None,changes=None,*,p
         stage(74,'6/7 현재 프로필에 저장 중 · 전원과 USB 연결을 유지하세요.')
         measured('프로필 저장 명령',lambda:reader.save(info))  # Exactly one command; raw 16-byte name is preserved.
         progress('저장된 슬롯 내용을 다시 읽어 검증 중')
-        if reader.info(index)!=info or read_body(index,80,99,'7/7 저장 결과 전체 확인')!=current:raise RuntimeError('저장된 설정 내용 불일치')
+        if reader.info(index)!=expected_info or read_body(index,80,99,'7/7 저장 결과 전체 확인')!=current:raise RuntimeError('저장된 설정 내용 불일치')
         after=c.studio.profile()
         if after['index']!=index or after['name']!=expected['name'] or after['edited']:raise RuntimeError('현재 프로필 상태 불일치')
         stage(100,'프로필 저장 및 재조회 검증 완료')

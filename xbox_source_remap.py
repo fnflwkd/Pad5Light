@@ -1,12 +1,13 @@
 """Source-button remapping before merge; no device or OS I/O."""
 from remapping import BUTTONS,OUTPUTS,EMPTY,editable,is_swipe,describe
 from xbox_turbo import TARGETS
+from touch_click import CLICK_SOURCES,TouchClick
 NAMES=('×','○','□','△','L1','R1','L2','R2','L3','R3','↑','↓','←','→','Create','Options')
 INDEX={name:i for i,name in enumerate(NAMES)}
 class Unsupported(ValueError):pass
 
 def compile_plan(snapshot):
-    mappings={};swipes={};clicks={};retained=0;blocked=set();seen_sources=set();seen_swipes=set();seen_touch=False
+    mappings={};swipes={};clicks={};retained=0;blocked=set();seen_sources=set();seen_swipes=set();seen_touch=set();gyro_sources=set()
     def reject(message):
         raise Unsupported(f'{row+1}번 리맵 ({describe(record)[0]}): '+message)
     groups={}
@@ -17,6 +18,17 @@ def compile_plan(snapshot):
     passthrough={'Keyboard','Mouse left','Mouse right','Mouse middle','Wheel up','Wheel down'}
     for row,record in enumerate(snapshot.rows):
         if snapshot.disabled&(1<<row) or record==EMPTY:continue
+        if record[17] in (23,24,25):
+            # Gyro ratchets stay in firmware; do not disable or reinterpret them.
+            retained|=1<<row
+            if is_swipe(record):gyro_sources.add(16+(record[4]&15))
+            else:
+                chord=int.from_bytes(record[:4],'little')
+                for bit,name in enumerate(BUTTONS):
+                    if not chord&(1<<bit):continue
+                    if name in INDEX:gyro_sources.add(INDEX[name])
+                    if name in CLICK_SOURCES:gyro_sources.add(CLICK_SOURCES[name])
+            continue
         if is_swipe(record):
             if not editable(record):reject('고급 스와이프는 PC 처리에서 지원하지 않습니다.')
             key=16+(record[4]&15);target=OUTPUTS[record[17]]
@@ -29,16 +41,16 @@ def compile_plan(snapshot):
         if not editable(record) or chord.bit_count()!=1:
             reject('조합·고급 매크로가 있어 터보·토글을 사용할 수 없습니다.')
         source=BUTTONS[chord.bit_length()-1];target=OUTPUTS[record[17]]
-        if source=='Touchpad':
-            if seen_touch and not tagged(record):reject('같은 터치패드 클릭의 중복 리맵은 지원하지 않습니다.')
-            seen_touch=True
-        if source=='Touchpad' and target in INDEX:
+        if source in CLICK_SOURCES:
+            if source in seen_touch and not tagged(record):reject('같은 터치패드 클릭의 중복 리맵은 지원하지 않습니다.')
+            seen_touch.add(source)
+        if source in CLICK_SOURCES and target in INDEX:
             if not record[5]&2 or any(record[6:11]):reject('고급 터치패드 출력은 PC 처리에서 지원하지 않습니다.')
-            clicks[24]=tuple(INDEX[OUTPUTS[r[17]]] for r in groups[record[:6]]) if tagged(record) else INDEX[target];continue
+            clicks[CLICK_SOURCES[source]]=tuple(INDEX[OUTPUTS[r[17]]] for r in groups[record[:6]]) if tagged(record) else INDEX[target];continue
         if source not in INDEX:
             if target in passthrough:
                 retained|=1<<row
-                if source=='Touchpad':blocked.add(24)
+                if source in CLICK_SOURCES:blocked.add(CLICK_SOURCES[source])
                 continue  # Special-source keyboard/mouse stays entirely in Pico.
             reject('특수 버튼의 패드 출력은 PC 처리에서 지원하지 않습니다.')
         key=INDEX[source]
@@ -51,15 +63,20 @@ def compile_plan(snapshot):
         if target not in INDEX:
             reject('키보드·마우스·특수 버튼 리맵이 있어 버튼별 터보를 사용할 수 없습니다.')
         mappings[key]=(tuple(INDEX[OUTPUTS[r[17]]] for r in groups[record[:6]]) if tagged(record) else INDEX[target],not bool(record[5]&4))
+    if gyro_sources.intersection(set(mappings)|set(swipes)|set(clicks)):
+        raise Unsupported('자이로 매크로와 같은 입력의 PC 리맵을 동시에 전환할 수 없습니다. 기존 Pico 리맵을 유지합니다.')
+    blocked.update(gyro_sources)
+    if 24 in blocked and any(k in clicks for k in (32,33)):
+        raise Unsupported('전체 클릭의 키보드·마우스 출력과 좌우 클릭의 패드 출력을 함께 사용하면 Xbox 터보·토글을 사용할 수 없습니다. 전체 클릭 설정을 지우거나 좌우에 각각 지정하세요.')
     return Plan(mappings,swipes,retained,blocked,clicks)
 
 class Plan:
     def __init__(self,mappings,swipes=None,retained=0,blocked=(),clicks=None):
         from xbox_swipe import Swipe
-        self.clicks=dict(clicks or {});self.click_down=False
+        self.clicks=dict(clicks or {});self.click_down=False;self.touch_click=TouchClick()
         self.retained=retained;self.blocked=frozenset(blocked)
         self.mappings=dict(mappings);self.swipes=dict(swipes or {});self.swipe=Swipe();self.last_modes=None;self.raw_modes=None;self.filtered_modes=None
-    def reset(self):self.click_down=False;self.swipe.reset();self.last_modes=None;self.raw_modes=None;self.filtered_modes=None
+    def reset(self):self.click_down=False;self.touch_click.reset();self.swipe.reset();self.last_modes=None;self.raw_modes=None;self.filtered_modes=None
     def process(self,state,turbo,now,trigger_down,raw=None):
         original_settings=turbo.settings
         if original_settings!=self.raw_modes:
@@ -72,8 +89,12 @@ class Plan:
             if source in self.mappings or source in settings[2]:prepared[axis]=max(1,state[axis]) if down else 0
         values=[(255 if prepared[0]&mask else 0) if axis==0 else prepared[axis] for _,axis,mask in TARGETS]
         if self.clicks:
-            if raw is not None:self.click_down=bool(raw[10]&2)
-            values.extend([0]*8+[255 if self.click_down else 0])
+            self.click_down,half=self.touch_click.update(raw)
+            values.extend([0]*18)
+            # A configured half wins over the legacy whole-pad mapping.
+            specific=half in self.clicks or half in self.blocked
+            values[24]=255 if self.click_down and not specific else 0
+            if self.click_down and half is not None:values[half]=255
         events=tuple(i for i in self.swipe.update(raw,now) if i in self.swipes) if self.swipes else ()
         levels=turbo.levels(values,events,now,settings)
         for i,(_,axis,mask) in enumerate(TARGETS):

@@ -3,13 +3,16 @@ import hashlib,json,os,struct
 from pathlib import Path
 from driver_state import atomic_json
 from remapping import MacroClient
+from firmware_compat import macro_compatible,SUPPORTED
 from studio_slots import device_lock
 from xbox_source_remap import compile_plan,Unsupported
 
 def folder():return Path(os.environ['LOCALAPPDATA'])/'DS5Light'/'xbox-remap'
-def pending():return folder().exists() and any(folder().glob('*.json'))
+def pending(path=None):
+    if path is not None:return (folder()/(hashlib.sha256(bytes(path)).hexdigest()+'.json')).exists()
+    return folder().exists() and any(folder().glob('*.json'))
 def identity(profile):return profile.get('index'),profile.get('name')
-def layout(snapshot):return snapshot.firmware,identity(snapshot.profile),snapshot.rows,snapshot.ps_shortcut
+def layout(snapshot):return ('studio-macro-v1' if snapshot.firmware in SUPPORTED else snapshot.firmware),identity(snapshot.profile),snapshot.rows,snapshot.ps_shortcut
 
 class Session:
     def __init__(self,path,client,root=None):
@@ -29,7 +32,7 @@ class Session:
             self.lock.seek(0)
             try:msvcrt.locking(self.lock.fileno(),msvcrt.LK_UNLCK,1)
             finally:self.lock.close();self.lock=None
-    def restore(self):
+    def restore(self,preserve_current=False):
         if not self.file.exists():return
         try:
             saved=json.loads(self.file.read_text(encoding='utf8'))
@@ -37,10 +40,14 @@ class Session:
             applied=saved.get('applied_mask',0xffffffff)
             if type(applied) is not int or not 0<=applied<=0xffffffff or applied|saved['mask']!=applied:raise ValueError('invalid applied mask')
             current=self.client.read()
-            if current.firmware!=saved['firmware'] or identity(current.profile)!=tuple(saved['profile']) or [r.hex() for r in current.rows]!=saved['rows'] or current.ps_shortcut!=saved['ps']:
-                raise RuntimeError('프로필/리맵이 변경되어 자동 복원하지 않았습니다. 기존 복구 기록을 보존했습니다.')
-            if current.disabled not in (saved['mask'],applied):raise RuntimeError('리맵 활성 상태가 외부에서 변경되어 복원을 중단했습니다.')
+            conflict=(not macro_compatible(current.firmware,saved['firmware']) or identity(current.profile)!=tuple(saved['profile']) or [r.hex() for r in current.rows]!=saved['rows'] or current.ps_shortcut!=saved['ps'] or current.disabled not in (saved['mask'],applied))
+            if conflict:
+                if not preserve_current:raise RuntimeError('프로필/리맵이 변경되어 자동 복원하지 않았습니다. 기존 복구 기록을 보존했습니다.')
+                if self.client.read()!=current:raise RuntimeError('조회 중 장치 설정 변경')
+                from recovery_archive import archive
+                archive(self.file,saved,current);return
             if current.disabled!=saved['mask']:
+                self.client.check()
                 self.client.studio.control_packet(1,0x6c,struct.pack('<I',saved['mask']))
                 verified=self.client.read()
                 if verified.disabled!=saved['mask'] or layout(verified)!=layout(current):raise RuntimeError('리맵 복원 확인 실패')
@@ -73,23 +80,55 @@ class Session:
             with device_lock():self.restore()
         finally:self.release()
 
-def recover(path):
+def recover(path,*,preserve_current=False,valid=lambda:True):
     import hid
     device=hid.device();session=None
     try:
-        device.open_path(path);session=Session(path,MacroClient(device));session.acquire()
-        with device_lock():session.restore()
+        device.open_path(path);session=Session(path,MacroClient(device,valid));session.acquire()
+        with device_lock():session.restore(preserve_current=preserve_current)
     finally:
         if session:session.release()
         device.close()
 
-def recover_all():
+def recover_all(*,connected_only=False,preserve_current=False):
     if not folder().exists():return
-    errors=[]
+    errors=[];deferred=[]
+    if connected_only:
+        from studio_slots import devices
+        available={d['path'] for d in devices()}
+
     for file in sorted(folder().glob('*.json')):
         try:
             path=bytes.fromhex(json.loads(file.read_text(encoding='utf8'))['path'])
             if not path or file.stem!=hashlib.sha256(path).hexdigest():raise ValueError('기록의 장치 경로/파일 이름 불일치')
-            recover(path)
+            if connected_only and path not in available:
+                deferred.append(file.name);continue
+            recover(path,preserve_current=True) if preserve_current else recover(path)
         except Exception as exc:errors.append(file.name+': '+str(exc))
     if errors:raise RuntimeError('일부 장치의 리맵 복구가 남아 있습니다: '+' · '.join(errors))
+    return deferred
+
+
+def keep_current(path):
+    """Explicit UI consent only: archive one lease without writing to Pico."""
+    import hid,uuid
+    device=hid.device();session=Session(path,None)
+    try:
+        session.acquire()
+        if not session.file.exists():raise RuntimeError('선택 장치에 정리할 Xbox 리맵 기록이 없습니다.')
+        with device_lock():
+            evidence=session.file.read_bytes()
+            saved=json.loads(evidence.decode('utf8'))
+            if saved.get('path')!=bytes(path).hex():raise RuntimeError('복구 기록의 장치 경로 불일치')
+            device.open_path(path);client=MacroClient(device)
+            current=client.read()
+            if client.read()!=current:raise RuntimeError('조회 중 설정이 바뀌었습니다. 다시 시도하세요.')
+            destination=session.root/'archived'/('keep-current-'+uuid.uuid4().hex+'.json')
+            atomic_json(destination,dict(reason='explicit keep current; no device writes',
+                original_journal=saved,observed=dict(firmware=current.firmware,profile=current.profile,
+                rows=[r.hex() for r in current.rows],mask=current.disabled,ps=current.ps_shortcut)))
+            if session.file.read_bytes()!=evidence:raise RuntimeError('복구 기록이 변경되어 중단했습니다.')
+            session.file.unlink()
+            return '현재 장치 설정 유지 · 이전 복구 기록 보관: '+str(destination)
+    finally:
+        session.release();device.close()

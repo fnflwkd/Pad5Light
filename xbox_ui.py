@@ -78,6 +78,9 @@ class XboxUI:
 
     def submit(self,kind,fn):
         if self.busy:return
+        from task_exclusion import recovery_busy
+        if recovery_busy(self.app) and not kind.startswith('close_'):
+            self.start_requested=False;self.worker.status='연결 복구 완료 후 다시 시도하세요.';return
         self.busy=True
         self.operation_started=time.monotonic();self.latest_progress=self.worker.status
         if kind in DRIVER_MUTATIONS and device_work_active(self.app):
@@ -93,9 +96,21 @@ class XboxUI:
         except Exception as exc:self.jobs.put((kind,None,RuntimeError('작업 시작 실패: '+str(exc))))
     def enable(self):
         if self.busy or self.worker.alive or self.app.closing:return
+        from task_exclusion import recovery_busy
+        if recovery_busy(self.app):self.worker.status='연결 복구 완료 후 Xbox를 켜 주세요.';return
         panel=self.app.studio_window;index=panel.device.current()
         if panel.busy or self.app.remap_panel.busy:
             messagebox.showinfo('Xbox 360','장치 설정 작업이 끝난 뒤 켜 주세요.',parent=self.dialog);return
+        if not 0<=index<len(panel.paths):
+            self.worker.status='선택된 Pico가 없습니다. 연결 확인·설정 읽기로 장치를 먼저 선택하세요.'
+            return
+        from device_read_state import blocked
+        if blocked(self.app):
+            self.worker.status=self.app.unsupported_remap[1];return
+        from xbox_remap_session import pending
+        if pending(panel.paths[index]):
+            self.worker.status='이전 리맵 복구가 남아 있습니다. Xbox 문제 해결에서 복원하거나 현재 설정 유지로 정리하세요.'
+            return
         self.start_requested=True
         self.pending_path=panel.paths[index] if 0<=index<len(panel.paths) else None;self.worker.status='드라이버 확인 중'
         self.submit('probe',self.probe_vigem)
@@ -173,6 +188,8 @@ class XboxUI:
             return code
         self.submit('hide_uninstall',remove)
     def begin(self):
+        from task_exclusion import recovery_busy
+        if recovery_busy(self.app):self.start_requested=False;self.worker.status='연결 복구로 Xbox 시작을 취소했습니다.';return
         panel=self.app.studio_window;index=panel.device.current()
         if self.app.closing or panel.busy or self.app.remap_panel.busy or not 0<=index<len(panel.paths) or panel.paths[index]!=self.pending_path:
             self.worker.status='장치 선택이 바뀌었습니다. 다시 켜 주세요.';return
@@ -217,7 +234,7 @@ class XboxUI:
                 if kind in ('probe','installed_probe','hide_probe','hide_installed_probe','install','hide_install') and not getattr(self,'start_requested',True):
                     self.worker.status='Xbox 시작 취소 완료' if not error else '시작 취소 · 작업 결과: '+str(error)
                     self.record(self.worker.status);continue
-                if kind=='trouble_fix' and isinstance(error,hidhide.CorruptJournal):
+                if kind in ('trouble_fix','trouble_restore') and isinstance(error,hidhide.CorruptJournal):
                     window=getattr(self,'trouble_window',None)
                     if window is not None:window.failed(error)
                     if messagebox.askyesno('손상된 복구 기록',str(error)+'\n\n손상 기록을 별도 파일로 보존할까요? 지금 장치나 서비스 상태는 바꾸지 않습니다. Watchdog 서비스와 기존 기록은 변경하지 않습니다. 기존 장치 숨김 목록은 HidHide 설정에서 확인해야 합니다.',parent=self.app.root,default=messagebox.NO):
@@ -240,8 +257,11 @@ class XboxUI:
                         self.submit('hide_driver_install' if kind=='hide_driver_probe' else 'hide_install',
                             lambda:self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress,component='hidhide',action='install'))
                     else:self.worker.status='HidHide 설치 취소 · Xbox OFF'
-                elif kind in ('trouble_probe','trouble_fix','trouble_stop','trouble_manual','trouble_archive'):
+                elif kind in ('trouble_probe','trouble_fix','trouble_restore','trouble_keep_current','trouble_stop','trouble_manual','trouble_archive'):
                     window=getattr(self,'trouble_window',None)
+                    if kind=='trouble_probe' and getattr(self,'refresh_after_recovery',False):
+                        self.refresh_after_recovery=False
+                        self.app.root.after_idle(self.app.refresh_device)
                     if error:
                         self.worker.status='문제 해결 작업 실패: '+str(error)
                         if window is not None:window.failed(error)
@@ -253,6 +273,11 @@ class XboxUI:
                         self.record(value['text']);self.worker.status='Xbox 진단 완료'
                         if window is not None:window.result(value)
                     else:
+                        if kind in ('trouble_restore','trouble_keep_current'):
+                            self.worker.run_error=None
+                            self.worker.clear_cleanup_kinds({'rumble','device','remap'} if kind=='trouble_keep_current' else {'rumble','device'})
+                            if kind=='trouble_keep_current':self.record(str(value))
+                            self.refresh_after_recovery=True
                         from xbox_troubleshoot import diagnose
                         self.submit('trouble_probe',diagnose)
                 elif kind=='updater_policy_probe':
@@ -338,13 +363,15 @@ class XboxUI:
                 if not self.tools_body.winfo_manager():self.toggle_tools()
             mode={0:'OFF · 일반 진동',1:'Mix · 게임 진동 + 오디오햅틱',2:'Replace · 오디오햅틱만'}.get(getattr(panel,'ah',None),'미확인 · 장치/설정을 조회하세요')
             self.label.configure(text=self.worker.status+'\nStudio 모드: '+mode)
-            self.on.configure(state='disabled' if self.busy or self.worker.alive else 'normal')
+            from task_exclusion import recovery_busy
+            managed=self.busy or self.worker.alive or recovery_busy(self.app) or self.app.closing
+            self.on.configure(state='disabled' if managed else 'normal')
             self.off.configure(text='시작 취소' if self.busy and getattr(self,'start_requested',False) else 'Xbox 모드 끄기',state='normal' if self.worker.alive or self.busy and getattr(self,'start_requested',False) else 'disabled')
-            self.driver.configure(state='disabled' if self.busy or self.worker.alive else 'normal')
-            self.remove.configure(state='disabled' if self.busy or self.worker.alive else 'normal')
+            self.driver.configure(state='disabled' if managed else 'normal')
+            self.remove.configure(state='disabled' if managed else 'normal')
             for control in (getattr(self,'trouble',None),):
                 if control is None:continue
-                control.configure(state='disabled' if self.busy or self.worker.alive else 'normal')
+                control.configure(state='disabled' if managed else 'normal')
             if self.busy:
                 if not getattr(self,'progress_running',False):self.progress.start(30);self.progress_running=True
                 elapsed=int(time.monotonic()-(self.operation_started or time.monotonic()))
@@ -430,12 +457,13 @@ class XboxUI:
             self.shutdown_other_error=None
         if not self.worker.use_hidhide and not self.worker.cleanup_error:return True
         if not self.close_retry:
-            self.close_retry=True;self.submit('close_restore',self.worker.restore_hiding);return False
-        error=self.close_error or self.worker.cleanup_error
+            self.close_retry=True;self.submit('close_restore',lambda:self.worker.restore_hiding(connected_only=True));return False
+        residual=[e for e in getattr(self.worker,'cleanup_errors',[]) if getattr(e,'kind',None)!='rumble']
+        error=self.close_error or (' · '.join(residual) if residual else None)
         if error and not self.close_ack:
-            self.record('종료 전 복구 확인 필요: '+error)
-            if messagebox.askretrycancel('Xbox 종료 복구 실패',error+'\n\n재시도: 복구를 다시 시도합니다.\n취소: 복구 기록을 보존하고 종료합니다. 다음 실행에서 Pico 리맵·숨김 복구 상태를 확인하세요.',parent=self.app.root,default=messagebox.CANCEL):
-                self.submit('close_restore',self.worker.restore_hiding);return False
+            from shutdown_cleanup import record_failure
+            record_failure(error)
+            self.record('복구 기록 보존 · 다음 실행/연결에서 자동 재시도: '+error)
             self.close_ack=True
         return True
     def pause(self):self.worker.paused.set()

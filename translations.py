@@ -33,3 +33,21 @@ EN = {'자동 선택 · 기존 BAT 방식': 'Automatic · original BAT method', 
 EN['대사에 진동이 생기면 센터를 꺼 보세요.\nBGM 저음의 진동이 거슬리면 LFE를 꺼 보세요.']='Turn Center off if dialogue causes vibration.\nTurn LFE off if music bass causes unwanted vibration.'
 
 EN.update({'7.1채널 (후방·측면)': '7.1 channels (Back/side)', '오디오 활동순': 'Audio activity', '게임 프리셋 적용 · ': 'Game preset applied · ', '게임 연결 해제됨': 'Game unlinked', '게임 연결 저장됨 · 다음 선택 때 적용': 'Game linked · applied on next selection', '음소거 단축키': 'Mute button shortcut', '현재 활성 창으로 전송 · 빈칸은 OFF · 예: CTRL+F13': 'Send to foreground window · empty means OFF · e.g. CTRL+F13', '후방·측면 합산': 'Back + side sum', '7.1 선택 · 후방·측면 고정 평균 / 배치 0x63f 확인 필요': '7.1 · fixed back/side average / verified 0x63f layout required', '게임 연결': 'Link game', '연결 해제': 'Unlink', '슬롯 삭제': 'Delete slot', '신호 관측': 'Signal observed', '활성 세션 · 무신호': 'Active session · no signal', '활성 세션 없음': 'No active session', '조회 불가': 'Unavailable'})
+
+EN.update({"터치패드 좌측 클릭":"Touchpad left click", "터치패드 우측 클릭":"Touchpad right click", "좌측 클릭":"Left click", "우측 클릭":"Right click", "전체 클릭":"Whole click"})
+
+EN.update({
+    '터치패드 클릭: 패드 그림의 좌측 클릭 / 우측 클릭을 따로 지정합니다. 손가락이 처음 닿은 위치를 사용하며 중앙은 좌우 판정에서 제외됩니다. 전체 클릭은 기존 공통 설정입니다.': 'Touchpad click: assign Left click and Right click separately on the controller. The finger landing position determines the side; the centre band is excluded. Whole click keeps the legacy common binding.',
+    '전체 클릭의 키보드·마우스 출력과 좌우 클릭의 패드 출력을 함께 사용하면 Xbox 터보·토글을 사용할 수 없습니다. 전체 클릭 설정을 지우거나 좌우에 각각 지정하세요.': 'Xbox turbo/toggle cannot combine whole-click keyboard/mouse output with half-click gamepad output. Clear the whole-click binding or assign each half separately.'
+})
+
+EN.update({
+    '리맵 적용 완료 · 입력 연결 유지. 키보드/마우스 연결은 Xbox·오디오를 끈 뒤 다시 적용하여 확인하세요.': 'Remap applied; input connection preserved. Turn off Xbox and audio, then apply again to verify the keyboard/mouse connection.'
+})
+
+EN.update({
+    '좌 버튼': 'Left button',
+    '우 버튼': 'Right button',
+    '연결이 없는 장치의 리맵 복구 기록 보존 · 재연결 후 설정 읽기로 복구하세요.': 'Disconnected device remap recovery preserved. Reconnect and use Read device to recover.',
+    '정리가 끝나면 자동으로 닫힙니다. 연결이 끊긴 장치의 복구 기록은 다음 연결까지 보존합니다.': 'The app closes after cleanup. Recovery records for disconnected devices are kept until reconnection.'
+})

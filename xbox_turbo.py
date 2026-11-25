@@ -16,7 +16,7 @@ class Turbo:
     def configure(self,targets,rate):self.configure_modes(targets,self.toggles,rate)
     def configure_modes(self,targets,toggles,rate):
         targets=frozenset(targets);toggles=frozenset(toggles)
-        if type(rate) is not int or rate not in RATES or any(type(i) is not int or not 0<=i<25 for i in targets|toggles):raise ValueError('지원하지 않는 터보/토글 설정')
+        if type(rate) is not int or rate not in RATES or any(type(i) is not int or i not in (*range(25),32,33) for i in targets|toggles):raise ValueError('지원하지 않는 터보/토글 설정')
         if any(16<=i<24 and i not in toggles for i in targets):raise ValueError('스와이프 터보는 토글과 함께 사용하세요.')
         if (targets,rate,toggles)!=self.settings[:3]:self.settings=(targets,rate,toggles,self.settings[3]+1)
     def reset(self):
@@ -34,7 +34,7 @@ class Turbo:
                 else:self.latched[i]=values[i] if i<16 else 255
             elif 16<=i<24:self.pulses[i]=now+.08
         self.down=pressed
-        result=list(values)+[0]*16
+        result=list(values)+[0]*max(16,34-len(values))
         for i in toggles:result[i]=self.latched.get(i,0)
         for i,until in list(self.pulses.items()):
             if now>=until:self.pulses.pop(i)
@@ -79,9 +79,10 @@ class SourceTurboPanel:
     def source(self):
         from xbox_source_remap import INDEX
         from remapping import BUTTONS
+        from touch_click import CLICK_SOURCES
         if self.remap.gesture:return None if self.remap.gesture&8 else 16+(self.remap.gesture&7)
         selected=[i for i,v in enumerate(self.remap.inputs) if v.get()]
-        return (24 if BUTTONS[selected[0]]=='Touchpad' else INDEX.get(BUTTONS[selected[0]])) if len(selected)==1 else None
+        return CLICK_SOURCES.get(BUTTONS[selected[0]],INDEX.get(BUTTONS[selected[0]])) if len(selected)==1 else None
     def worker(self):return getattr(getattr(self.app,'xbox',None),'worker',None)
     def available(self):
         xbox=getattr(self.app,'xbox',None);w=self.worker()
@@ -108,7 +109,7 @@ class SourceTurboPanel:
         if not force and view==self.last_view:return
         self.last_view=view
         ready=active and source is not None and source not in plan.blocked and (source<16 or source in plan.swipes or source in plan.clicks)
-        self.state_label.configure(text='' if ready else reason or ('키보드·마우스 리맵' if active and source in plan.blocked else '버튼 선택 필요'))
+        self.state_label.configure(text='' if ready else reason or ('Pico 처리 입력' if active and source in plan.blocked else '버튼 선택 필요'))
         self.toggle.configure(state='normal' if ready else 'disabled')
         self.latch_toggle.configure(state='normal' if ready else 'disabled')
         self.rate.configure(state='readonly' if ready else 'disabled')
@@ -118,8 +119,11 @@ class SourceTurboPanel:
             from xbox_source_remap import NAMES
             if source<16:
                 target,keep=plan.mappings.get(source,(source,False));name=NAMES[source]
-            elif source==24:
-                target=plan.clicks[source];keep=False;name='터치패드 클릭'
+            elif source in plan.clicks:
+                from touch_click import CLICK_SOURCES
+                target=plan.clicks[source];keep=False
+                name=next(name for name,index in CLICK_SOURCES.items() if index==source)
+                if source==24:name='터치패드 클릭'
             else:
                 from remapping import SWIPE_DIRECTIONS
                 target=plan.swipes[source];keep=False
@@ -127,7 +131,7 @@ class SourceTurboPanel:
             text=name+' → '+' + '.join(TARGETS[i][0] for i in (target if isinstance(target,tuple) else (target,))) + (' · 원래 버튼도 함께' if keep else '')
             text+=' · '+('토글 연타' if source in toggles and source in config[0] else '토글 유지' if source in toggles else '누르는 동안 연타' if source in config[0] else '일반 입력')
             if source in toggles:text+=' · '+('입력 유지 중' if holding else '토글 대기')
-        elif active and source in plan.blocked:text='키보드·마우스 출력은 Pico에서 유지합니다. 이 항목의 터보·토글은 지원하지 않습니다.'
+        elif active and source in plan.blocked:text='키보드·마우스·자이로 출력은 Pico에서 유지합니다. 이 항목의 PC 터보·토글은 지원하지 않습니다.'
         elif active:text='패드 버튼 또는 장치에 적용된 한 손가락 스와이프를 선택하세요.'
         else:text=reason or 'Xbox 360 호환 모드에서만 설정할 수 있습니다.'
         if w and not w.alive:text='Xbox 360 호환 모드를 켜면 터보를 설정할 수 있습니다.'

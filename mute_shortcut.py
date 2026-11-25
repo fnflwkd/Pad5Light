@@ -73,8 +73,16 @@ class ShortcutMonitor:
     def stop(self):
         self.stop_event.set()
         if self.thread:self.thread.join(timeout=1)
-        if self.injector and self.injector.held:self.status='Key release failed; check keyboard state'
-        else:self.status='OFF' if not self.thread or not self.thread.is_alive() else 'Stopping'
+        return self.finish_stop()
+    def finish_stop(self):
+        # Never race the worker's key injection/cleanup. Recovery can retry
+        # release once the owner has exited, without another UI-thread join.
+        if self.thread and self.thread.is_alive():self.status='Stopping';return False
+        if self.injector and self.injector.held:
+            try:self.injector.cleanup()
+            except Exception as exc:self.status='Key release failed: '+str(exc);return False
+            if self.injector.held:self.status='Key release failed; check keyboard state';return False
+        self.status='OFF';return True
     def start(self,path,keys):
         parsed=parse_keys(keys)
         if self.selection==(path,tuple(parsed)) and self.thread and self.thread.is_alive() and not self.stop_event.is_set():return

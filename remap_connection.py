@@ -47,6 +47,8 @@ def needed_interfaces(snapshot):
 class Applied:
     snapshot: object
     message: str
+    reconnect_required: bool = False
+    ready: bool = True
 
 def live_baseline(client,original):
     # Restoring the temporary Xbox mask can set the firmware edited indicator.
@@ -65,15 +67,17 @@ def apply_connected(path,original,rows,mask,disable_ps,backup,valid=lambda:True,
         if temporary:return apply_temporary(c,path,original,rows,mask,backup,ps_enabled,allow_edited=True)
         return saved(c,path,original,rows,mask,disable_ps,backup,ps_enabled,allow_edited=True)
     result=device_operation(path,apply,valid)
-    connected=ensure_connected(path,result,valid)
-    return Applied(result,'임시 적용 완료 · 프로그램 종료 시 원래 리맵으로 복원합니다. '+connected.message) if temporary else connected
+    connected=ensure_connected(path,result,valid,allow_reconnect=not live)
+    return replace(connected,message='임시 적용 완료 · 프로그램 종료 시 원래 리맵으로 복원합니다. '+connected.message) if temporary else connected
 
-def ensure_connected(path,result,valid=lambda:True):
+def ensure_connected(path,result,valid=lambda:True,*,allow_reconnect=True):
     needed=needed_interfaces(result)
     if not needed:return Applied(result,'Pico 2 W에 버튼 설정을 적용했습니다.')
     try:
         container=hid_container(path)
         if needed<=interfaces(container):return Applied(result,'설정 적용 완료 · Windows 키보드/마우스 연결 확인됨')
+        if not allow_reconnect:
+            return Applied(result,'리맵 적용 완료 · 키보드/마우스 USB 연결 준비 중',reconnect_required=True,ready=False)
         # Re-read the exact snapshot before the one deliberate USB reconnect.
         # Do not flash-save general settings or restart/reflash the Pico.
         try:device_operation(path,lambda c:c.reconnect_usb(result),valid)
@@ -84,15 +88,21 @@ def ensure_connected(path,result,valid=lambda:True):
             if needed<=interfaces(container):
                 return Applied(result,'설정 적용 완료 · Pico 2 W 키보드/마우스 연결을 복구했습니다.')
             time.sleep(.25)
-        return Applied(result,'설정은 저장했지만 Windows 키보드/마우스 연결을 확인하지 못했습니다. 다시 읽고 적용해 주세요.')
+        return Applied(result,'설정은 적용했지만 Windows 키보드/마우스 연결을 확인하지 못했습니다. 다시 읽고 적용해 주세요.',ready=False)
     except Exception as e:
-        return Applied(result,'설정은 저장했지만 키보드/마우스 연결 확인 실패: '+str(e))
+        return Applied(result,'설정은 적용했지만 키보드/마우스 연결 확인 실패: '+str(e),ready=False)
 
 
-def apply_common_connected(path,original,rows,mask,disable_ps,backup,valid=lambda:True,progress=lambda text:None,*,ps_enabled=None):
+def apply_common_connected(path,original,rows,mask,disable_ps,backup,valid=lambda:True,progress=lambda text:None,*,ps_enabled=None,live=False):
     from temporary_remap import pending
     if pending(path):raise RuntimeError('임시 리맵을 먼저 복원한 뒤 공통 저장하세요.')
     from common_remap import CommonRemap
     result,count=device_operation(path,lambda c:CommonRemap(c,progress).apply(original,rows,mask,disable_ps,backup,ps_enabled=ps_enabled),valid)
-    connection=ensure_connected(path,result,valid)
-    return Applied(result,f'저장된 Studio 프로필 {count}개 공통 적용 완료 · '+connection.message)
+    connection=ensure_connected(path,result,valid,allow_reconnect=not live)
+    return replace(connection,message=f'저장된 Studio 프로필 {count}개 공통 적용 완료 · '+connection.message)
+
+def complete_live_connection(path,result,valid):
+    """Called by the Xbox owner after neutralizing output and closing its HID handle."""
+    connection=ensure_connected(path,result.snapshot,valid)
+    if not connection.ready:raise RuntimeError(connection.message)
+    return replace(connection,message=result.message+' · '+connection.message)

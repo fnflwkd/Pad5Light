@@ -8,6 +8,9 @@ from ui_viewport import place_popup
 def current_work(app):
     if getattr(app,'closing',False):
         return ('shutdown','프로그램 종료 준비 중',getattr(app,'shutdown_detail','진행 중인 작업을 정리합니다.'),True)
+    if getattr(app,'recovery_waiting',False) is True:return None
+    if getattr(app,'recovery_active',False) is True:
+        return ('recovery','연결 복구 중',app.recovery_detail,False)
     panel=getattr(app,'studio_window',None)
     if panel is not None and panel.busy:
         settings=getattr(panel,'settings_dialog',None)
@@ -29,6 +32,7 @@ def current_work(app):
     return None
 
 def operation_stamp(app,category):
+    if category=='recovery':return app.recovery_started,app.recovery_started
     if category=='shutdown':return getattr(app,'shutdown_started',None),getattr(app,'shutdown_started',None)
     if category=='studio':owner=app.studio_window
     elif category=='remap':owner=app.remap_panel
@@ -70,7 +74,7 @@ class WorkIndicator:
         self.elapsed.configure(text=f'경과 시간 {seconds//60:02d}:{seconds%60:02d} · 완료되면 창이 닫힙니다.')
         note='작업이 겹치지 않도록 관련 버튼을 잠시 잠갔습니다.'
         if writing:note+=' 저장·검증 중에는 USB 연결과 전원을 유지하세요.'
-        if key=='shutdown':note='정리가 끝나면 자동으로 닫힙니다. USB 연결과 전원을 유지하세요.'
+        if key=='shutdown':note='정리가 끝나면 자동으로 닫힙니다. 연결이 끊긴 장치의 복구 기록은 다음 연결까지 보존합니다.'
         if seconds>=30:note+='\n예상보다 오래 걸리고 있습니다. 표시된 단계와 로그를 확인하세요. 진행 막대는 장치 응답을 보장하지 않습니다.'
         self.note.configure(text=note)
     def close(self):

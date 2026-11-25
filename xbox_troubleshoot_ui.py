@@ -18,6 +18,8 @@ class TroubleshootWindow:
         row=ttk.Frame(box);row.pack(fill='x')
         self.check=ttk.Button(row,text='상태 다시 확인',command=self.refresh);self.check.pack(side='left')
         self.fix=ttk.Button(row,text='권장 조치 실행',command=self.repair);self.fix.pack(side='left',padx=8)
+        self.keep=ttk.Button(box,text='현재 리맵 유지하고 이전 복구 기록 보관',command=self.keep_current)
+        self.keep.pack(anchor='w',pady=(8,0))
         ttk.Separator(box).pack(fill='x',pady=8)
         ttk.Label(box,text='선택 관리 · Watchdog (평소에는 변경할 필요 없음)',wraplength=510).pack(anchor='w')
         service_row=ttk.Frame(box);service_row.pack(fill='x',pady=(6,0))
@@ -68,11 +70,29 @@ class TroubleshootWindow:
         prompt='가상 패드·Pico 리맵·숨김 복구를 실행할까요?\nPico 리맵 복구에는 해당 장치가 연결되어 있어야 합니다.' if action=='restore' else '문제 해결을 위해 Watchdog를 켤까요? 관리자 승인이 필요합니다. 문제가 해결되면 이 창에서 끌 수 있습니다.'
         if not messagebox.askyesno('문제 해결 조치',prompt,parent=self.window,default=messagebox.NO):return
         fn=self.owner.worker.restore_hiding if action=='restore' else lambda:watchdog.ensure_running(self.owner.report_progress)
-        self.owner.submit('trouble_fix',fn);self.render()
+        self.owner.submit('trouble_restore' if action=='restore' else 'trouble_fix',fn);self.render()
     def start_service(self):
         if not self.available() or self.service!='Stopped':return
         if not messagebox.askyesno('Watchdog 켜기','문제 해결을 위해 Watchdog를 켤까요? 관리자 승인이 필요합니다.\n다른 앱도 사용하는 공용 서비스입니다. Xbox 모드나 DS5Light를 종료해도 계속 실행됩니다.\n문제가 해결되면 이 창의 Watchdog 끄기로 중지할 수 있습니다.',parent=self.window,default=messagebox.NO):return
         self.owner.submit('trouble_fix',lambda:watchdog.ensure_running(self.owner.report_progress));self.render()
+    def keep_current(self):
+        if not self.available():return
+        from task_exclusion import device_work_active
+        if device_work_active(self.owner.app):return
+        panel=self.owner.app.studio_window;index=panel.device.current()
+        if not 0<=index<len(panel.paths):
+            messagebox.showinfo('장치 확인 필요','연결 확인·설정 읽기로 Pico를 선택하세요.',parent=self.window);return
+        path=panel.paths[index]
+        if not messagebox.askyesno('현재 설정 유지',
+            '자동 복원이 프로필/리맵 변경 때문에 거부될 때만 사용하세요.\n'
+            '이전 리맵 활성 상태로 되돌리지 않고, 지금 Pico의 설정을 유지합니다.\n'
+            'Xbox 때문에 일부 리맵이 비활성화된 상태도 그대로 남을 수 있습니다.\n'
+            '이전 기록은 별도 보관하며 장치에 설정을 쓰지 않습니다.\n'
+            '완료 후 리맵을 읽고 원하는 설정을 다시 적용하세요. 계속할까요?',
+            parent=self.window,default=messagebox.NO):return
+        from xbox_remap_session import keep_current
+        self.owner.submit('trouble_keep_current',lambda:keep_current(path));self.render()
+
     def stop_service(self):
         if not self.available() or self.service!='Running':return
         if not messagebox.askyesno('Watchdog 끄기','문제가 해결되었다면 Watchdog를 끌 수 있습니다.\n다른 앱도 사용하는 공용 보호 서비스가 중지됩니다. 관리자 승인이 필요합니다.\n\nWatchdog를 끌까요?',parent=self.window,default=messagebox.NO):return
@@ -86,6 +106,7 @@ class TroubleshootWindow:
         ready=self.available()
         self.manual.configure(state='normal' if ready and self.data.get('start_mode')=='Auto' else 'disabled')
         for button in (self.update_check,self.updater_off):button.configure(state='normal' if ready else 'disabled')
+        self.keep.configure(state='normal' if ready and self.data.get('action')=='restore' else 'disabled')
         self.check.configure(state='normal' if ready else 'disabled')
         self.fix.configure(state='normal' if ready and self.data.get('action') else 'disabled')
         self.start.configure(state='normal' if ready and self.service=='Stopped' else 'disabled')

@@ -9,6 +9,7 @@ SHA256 d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158
 Extract to work/native_toolchain/zig-windows-x86_64-0.13.0, or pass -ZigExe.
 From repository root:
   ./native/build-vigem.ps1 -PythonExe <Python path>
+  <Python path> -m unittest test_xbox_native -v
 build.ps1 invokes the native build before the full suite and frozen build.
 
 Changes:

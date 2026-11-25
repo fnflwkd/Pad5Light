@@ -63,7 +63,7 @@ class App:
         self.shortcut=ShortcutMonitor()
         self.session_timer=None;self.session_ready=False;self.games_busy=False;self.games_queue=queue.Queue()
         self.root=root; self.engine=None; self.connection=None; self.last_render=None; self.device_channel_cache={}
-        root.title('DS5 Light · 1.0'); root.configure(bg=BG)
+        root.title('DS5 Light · 1.1'); root.configure(bg=BG)
         root.iconbitmap(default=str(Path(__file__).resolve().parent/'assets'/'dslight.ico'))
         from ui_viewport import Viewport, fit, watch_popups, fit_content
         self.viewport=Viewport(root);body=self.viewport.body
@@ -339,14 +339,23 @@ class App:
         self.render()
     def prepare_device_read(self):
         p=self.remap_panel
+        from task_exclusion import management_busy
+        if getattr(self,'closing',False) or management_busy(self):
+            p.status.set('Xbox 시작·종료 또는 관리 작업이 끝난 뒤 조회하세요.');return False
         if self.engine or self.studio_window.busy or p.busy:
             p.status.set('오디오와 현재 작업을 정지한 뒤 조회하세요.');return False
+        if p.stop_preview() is False:
+            p.status.set('입력 테스트 정리 중입니다. 완료 후 다시 조회하세요.')
+            return False
         if has_pending_edits(p):
             if not messagebox.askyesno('설정 다시 읽기','아직 적용하지 않은 버튼 편집을 버리고 장치 설정을 읽을까요?',parent=self.root):return False
             p.revert()
-        p.stop_preview();self.shared_read_pending=True
+        self.shared_read_pending=True
         return True
     def refresh_device(self):
+        engine=self.engine
+        if engine:
+            self.device_read_after_stop=True;self.stop();return
         if self.prepare_device_read():self.studio_window.discover()
     def load_device_profile(self):
         if self.prepare_device_read():
@@ -365,18 +374,25 @@ class App:
                 settings.read()
                 if panel.busy:return
         self.shared_read_pending=False
-        self.remap_panel.read()
+        from device_read_state import blocked
+        if not blocked(self):self.remap_panel.read()
 
     def update_common_controls(self):
         if not hasattr(self,'remap_panel'):return
-        p=self.studio_window;busy=p.busy or self.remap_panel.busy or bool(self.engine)
-        p.refresh.configure(state='disabled' if busy else 'normal')
+        from task_exclusion import management_busy
+        p=self.studio_window;busy=p.busy or self.remap_panel.busy or bool(self.engine) or management_busy(self)
+        read_busy=p.busy or self.remap_panel.busy or management_busy(self)
+        p.refresh.configure(state='disabled' if read_busy or self.closing else 'normal')
         if busy:
             p.apply.configure(state='disabled');p.choice.configure(state='disabled');p.device.configure(state='disabled')
         else:
             p.device.configure(state='readonly');p.choice.configure(state='readonly' if p.slots else 'disabled');p.selection()
         self.start_button.configure(state='disabled' if busy or self.games_busy else 'normal')
         if hasattr(self,'stop_button'):self.stop_button.configure(state='normal' if self.engine or restart_pending(self) else 'disabled')
+        settings=getattr(p,'settings_dialog',None)
+        if settings is not None and settings.win.winfo_exists():settings.render()
+        strengths=getattr(p,'strength_state',None)
+        if callable(strengths):strengths()
 
     def render(self):
         self.update_common_controls()
@@ -518,9 +534,10 @@ class App:
                 enabled=enabled and (self.scope.get()=='process' or ch in (2,6,8))
             w.configure(state='readonly' if enabled else 'disabled')
     def start(self):
-        from task_exclusion import management_busy
-        if management_busy(self):
-            self.status.set('Xbox 시작·종료 또는 드라이버 관리 작업이 끝난 뒤 진행하세요.');return
+        from task_exclusion import management_reason
+        reason=management_reason(self)
+        if reason:
+            self.status.set(reason);return
         if self.closing or self.games_busy:return
         if getattr(getattr(self,'remap_panel',None),'busy',False):
             self.status.set('리매핑 작업 완료 후 시작하세요.');return
@@ -557,6 +574,16 @@ class App:
         self.status.set(tr('정지 대기 중 · 드라이버 응답을 기다립니다.'))
         return False
     def close(self):
+        # Tk dialogs run a nested event loop. Repeated close clicks/timers must
+        # never enter another shutdown dialog or create another retry chain.
+        if getattr(self,'close_advancing',False):return
+        timer=getattr(self,'close_timer',None)
+        if timer:
+            self.root.after_cancel(timer);self.close_timer=None
+        self.close_advancing=True
+        try:App._close_step(self)
+        finally:self.close_advancing=False
+    def _close_step(self):
         if not self.closing:
             from shutdown_cleanup import CaptureCleanup
             self.shutdown_started=time.monotonic();self.shutdown_detail='진행 중인 작업을 정리합니다.'
@@ -568,34 +595,49 @@ class App:
             if hasattr(self,'xbox'):self.xbox.close()
             self.studio_window.cancel_pending()
         if hasattr(self,'work_indicator'):self.work_indicator.update()
+        recovery_thread=getattr(self,'recovery_thread',None)
+        if recovery_thread is not None and recovery_thread.is_alive():
+            self.shutdown_detail='연결 복구의 임시 리맵 정리 완료를 기다립니다.'
+            self.close_timer=self.root.after(100,self.close);return
         if self.engine and self.engine.thread and self.engine.thread.is_alive():
             self.shutdown_detail='오디오 출력과 캡처 종료 중 · 오디오 장치 응답 대기'
-            self.root.after(100,self.close);return
+            self.close_timer=self.root.after(100,self.close);return
         if self.studio_window.busy or getattr(getattr(self,'remap_panel',None),'busy',False):
             self.shutdown_detail='장치 설정·프로필 작업이 끝나기를 기다립니다.'
-            self.root.after(100,self.close);return
+            self.close_timer=self.root.after(100,self.close);return
         if hasattr(self,'xbox') and (self.xbox.worker.alive or self.xbox.busy):
             detail=getattr(self.xbox,'latest_progress',self.xbox.worker.status) if self.xbox.busy else getattr(self.xbox.worker,'progress_text',self.xbox.worker.status)
             self.shutdown_detail='Xbox·관리 작업 종료 대기: '+str(detail)
-            self.xbox.tick();self.root.after(100,self.close);return
+            self.xbox.tick();self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='가상 패드·원본 숨김 복구 확인 중'
         if hasattr(self,'xbox') and not self.xbox.finish_close():
-            self.root.after(100,self.close);return
+            self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='임시 리맵을 원래 설정으로 복원 중'
         if hasattr(self,'temporary_cleanup') and not self.temporary_cleanup.finish(self.root):
-            self.root.after(100,self.close);return
+            self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='남은 게임 오디오 캡처 정리 중'
         if not self.capture_cleanup.finish(self.root):
-            self.root.after(100,self.close);return
+            self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='마지막 설정 저장 중'
         if hasattr(self,'work_indicator'):
             self.work_indicator.update();self.root.update_idletasks()
         if self.save_session() is False:
             note=' 오류 기록도 저장하지 못했습니다. 화면 내용을 보관하세요.' if getattr(self,'shutdown_save_recorded',True) is False else ''
             if messagebox.askretrycancel('종료 전 설정 저장 실패','마지막 설정을 저장하지 못했습니다.'+note+' 다시 시도할까요?\n취소하면 저장하지 않고 종료합니다.',parent=self.root):
-                self.root.after(100,self.close);return
+                self.close_timer=self.root.after(100,self.close);return
         self.close_callback()
     def tick(self):
+        # A transient UI/diagnostic error must not permanently stop all lifecycle
+        # polling. Keep the next callback even if one component fails this tick.
+        try:App._tick(self)
+        except Exception as exc:
+            from remap_diagnostics import log
+            log('화면 상태 갱신 실패 · 다음 주기에 재시도: '+str(exc))
+        finally:
+            if not self.closing:
+                try:self.root.after(1000,self.tick)
+                except tk.TclError:pass  # Window already destroyed.
+    def _tick(self):
         if hasattr(self,'work_indicator'):self.work_indicator.update()
         if hasattr(self,'xbox'):self.xbox.tick()
         self.update_common_controls()
@@ -604,20 +646,24 @@ class App:
         if self.engine and self.engine.thread and not self.engine.thread.is_alive():
             self.last_engine_stats=self.engine.stats()
             self.status.set(tr(self.engine.status));self.engine=None;self.stopping=False;self.last_render=None;self.render()
+            if getattr(self,'device_read_after_stop',False):
+                self.device_read_after_stop=False;self.refresh_device()
         panel=self.studio_window
+        from task_exclusion import management_busy
         if self.engine and self.engine.guard:
             guard=self.engine.guard
             observation=(id(self.engine),guard.revision,guard.connection)
             if observation!=getattr(self,'guard_observation',None):
-                if not panel.busy and not self.remap_panel.busy:
+                if not panel.busy and not self.remap_panel.busy and not management_busy(self):
                     from guard_ui_sync import sync
                     sync(panel,guard);self.guard_observation=observation
+        from automatic_recovery import tick as retry_recovery
+        retry_recovery(self)
         # Reuse this existing timer. Battery workers only run every 5 min.
         panel=getattr(self,'studio_window',None);preferred=self.battery.preferred;panel_busy=False
         if panel is not None and panel.win.winfo_exists():
             panel_busy=panel.busy;d=panel.device.current()
             if 0<=d<len(panel.paths):preferred=panel.paths[d]
-        from task_exclusion import management_busy
         self.battery.tick(paused=management_busy(self) or self.root.state()=='iconic' or panel_busy or '--smoke-test' in sys.argv,preferred=preferred)
         if self.root.state()!='iconic':
             text=battery_text(self.battery,LANGUAGE)
@@ -625,10 +671,11 @@ class App:
             self.battery_icon.show(self.battery)
         # No animation or live plots; no hidden/minimized statistics work.
         if self.engine and self.root.state()!='iconic':
-            self.status.set(tr(self.engine.status)+f' · {self.engine.capture_channels}ch / mask {self.engine.capture_layout!s}'); self.render()
+            from task_exclusion import recovery_busy
+            if not recovery_busy(self):self.status.set(tr(self.engine.status)+f' · {self.engine.capture_channels}ch / mask {self.engine.capture_layout!s}')
+            self.render()
         if self.features.value['shortcut']['enabled'] and self.root.state()!='iconic':
             self.notice.set(tr('음소거 단축키')+' · '+tr(self.shortcut.status))
-        self.root.after(1000,self.tick)
 
 
 def smoke(app,report):

@@ -34,6 +34,20 @@ def decode(raw):
 def set_read_mode(device,value):
     if device.set_nonblocking(value)==-1:raise OSError('HID 입력 모드 전환 실패')
 
+def reopen_input(factory,path,cancel):
+    """Wait only for the selected HID path, without resending USB commands."""
+    deadline=time.monotonic()+5
+    while not cancel.is_set():
+        device=factory()
+        try:
+            device.open_path(path);set_read_mode(device,0)
+            return device
+        except OSError:
+            device.close()
+            if time.monotonic()>=deadline:raise
+            cancel.wait(.1)
+    raise RuntimeError('USB 입력 재연결 취소')
+
 def fresh_input(device,cancel):
     """Bounded nonblocking setup drain; continuous reports are not an error."""
     if cancel.is_set():return None
@@ -170,9 +184,26 @@ class XboxInput:
                         query_error=None
                         try:result=job.fn()
                         except Exception as exc:
-                            if not job.readonly:raise
+                            # A lease-restoring read may fail without changing user
+                            # settings. Keep Xbox only after rebuilding the lease
+                            # and obtaining fresh input below; either failure stops it.
+                            if not job.readonly and not job.restore_read:raise
                             result=None;query_error=exc
                         if self.stop_event.is_set():raise RuntimeError('설정 작업 후 Xbox 종료 요청 · 다시 조회하세요.')
+                        from remap_connection import Applied,complete_live_connection
+                        if isinstance(result,Applied) and result.reconnect_required:
+                            if job.readonly:raise RuntimeError('읽기 전용 작업에서 USB 재연결을 요청했습니다.')
+                            self.notify('키보드/마우스 연결 준비 · Xbox 입력을 잠시 멈춥니다.')
+                            device.close();device=None
+                            result=complete_live_connection(path,result,lambda:not self.stop_event.is_set())
+                            if self.stop_event.is_set():raise RuntimeError('USB 연결 준비 중 Xbox 종료 요청')
+                            device=reopen_input(device_factory,path,self.stop_event)
+                            if production:confirm_studio(device)
+                            if remap:
+                                # The old client owns a disconnected handle. The lease
+                                # was restored before the settings job began.
+                                from remapping import MacroClient
+                                remap.client=MacroClient(device)
                         if remap and not job.readonly:
                             self.source_plan=remap.begin();self.source_active=self.source_plan is not None
                             self.source_reason=remap.reason
@@ -248,7 +279,7 @@ class XboxInput:
             self.set_cleanup_errors(errors)
             self.notify('Xbox 종료 오류: '+self.cleanup_error if errors else 'Xbox 종료 정리 완료')
 
-    def restore_hiding(self):
+    def restore_hiding(self,*,connected_only=False):
         if self.alive:raise RuntimeError('Xbox 종료가 끝난 뒤 복구하세요.')
         def step(kind,action):
             try:result=action()
@@ -262,7 +293,9 @@ class XboxInput:
         step('backend',recover_pending)
         from xbox_remap_session import recover_all as recover_remaps
         failures=[];result=None
-        try:step('remap',recover_remaps)
+        try:
+            deferred=step('remap',lambda:recover_remaps(connected_only=True)) if connected_only else step('remap',recover_remaps)
+            if deferred:self.notify('연결이 없는 장치의 리맵 복구 기록 보존 · 재연결 후 설정 읽기로 복구하세요.')
         except Exception as exc:failures.append(exc)
         from hidhide import recover_all
         try:

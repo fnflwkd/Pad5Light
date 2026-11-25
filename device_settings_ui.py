@@ -91,11 +91,14 @@ class DeviceSettingsWindow:
             self.invalidate()
         else:self.data['profile']=dict(profile)
     def ready(self,write=False):
+        from task_exclusion import management_reason
+        reason=management_reason(self.app,readonly=not write)
+        if reason:self.log(reason);return False
         if getattr(self.app,'closing',False) or self.active or self.panel.busy or getattr(getattr(self.app,'remap_panel',None),'busy',False):return False
         if write and self.app.engine is not None:self.log('오디오를 정지한 뒤 적용·저장하세요.');return False
         return True
     def launch(self,fn,kind):
-        if not self.ready():return
+        if not self.ready(write=kind not in ('read','diagnostics')):return
         if kind!='apply':self.pending_edits={}
         self.progress_text='작업 준비 중 · 장치 응답을 기다립니다.'
         self.active=True;self.kind=kind;self.caption.configure(text='작업 중…');self.render()
@@ -181,7 +184,10 @@ class DeviceSettingsWindow:
         self.active=False
         if self.timer:self.win.after_cancel(self.timer);self.timer=None
         self.drain()
-        if error:self.data=None;self.log('실패 / 결과 미확인: '+error);self.caption.configure(text='실패 · 다시 조회하세요.')
+        if error:
+            from firmware_compat import terminal
+            if not terminal(error):self.data=None
+            self.log('실패 / 결과 미확인: '+error);self.caption.configure(text='실패 · 다시 조회하세요.')
         elif self.kind=='diagnostics':
             self.log(json.dumps(result,ensure_ascii=False,indent=2,default=str));self.caption.configure(text='읽기 전용 진단 완료')
             if self.embedded and not self.logs_frame.winfo_manager():self.toggle_logs()
@@ -192,6 +198,8 @@ class DeviceSettingsWindow:
             self.data['profile']=result['profile'];self.panel.show_profile(result['profile'])
             self.log(result['message']);self.log('백업: '+result['backup']);self.caption.configure(text='저장·재조회 완료 · 상세 내용은 로그에서 확인하세요.')
         else:
+            from device_read_state import observe_firmware
+            observe_firmware(self.app,result['firmware'])
             self.panel.show_profile(result['profile']);self.data=dict(result,path=self.selected())
             values=result['values'];self.rate.current(values['polling']) if 'polling' in values else self.rate.set('')
             self.idle_value.set(values.get('idle_minutes',5));self.minutes.set(str(values.get('idle_minutes','')));self.never.set(bool(values.get('never_disconnect',0)))
@@ -210,10 +218,17 @@ class DeviceSettingsWindow:
                 if self.edits():self.caption.configure(text='다른 항목의 편집값은 유지했습니다. 각 항목을 임시 적용하세요.')
         self.render()
     def render(self):
+        from task_exclusion import management_busy
         values=self.data['values'] if self.data else {}
+        blocked=self.active or self.panel.busy or getattr(getattr(self.app,'remap_panel',None),'busy',False) or getattr(self.app,'closing',False)
+        write_blocked=blocked or management_busy(self.app) or self.app.engine is not None
+        read_blocked=blocked or management_busy(self.app,readonly=True)
+        state=(write_blocked,read_blocked,tuple(values),self.data['profile'].get('index') if self.data else None)
+        if state==getattr(self,'render_state',None):return
+        self.render_state=state
         for i,key in enumerate(('polling','idle_minutes','never_disconnect')):
-            enabled=not self.active and key in values
+            enabled=not write_blocked and key in values
             for j,w in enumerate(self.widgets[2*i:2*i+2]):w.configure(state=('readonly' if i==0 and j==0 else 'normal') if enabled else 'disabled')
-        self.save_button.configure(state='normal' if not self.active and self.data and self.data['profile']['index'] is not None else 'disabled')
-        for w in (self.read_button,self.diag_button):w.configure(state='disabled' if self.active else 'normal')
+        self.save_button.configure(state='normal' if not write_blocked and self.data and self.data['profile']['index'] is not None else 'disabled')
+        for w in (self.read_button,self.diag_button):w.configure(state='disabled' if read_blocked else 'normal')
 

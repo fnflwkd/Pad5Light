@@ -1,6 +1,6 @@
 from studio_slots import device_lock
 """
-Studio 1.42.0 macro editor. Protocol reference: SOURCES.md.
+Studio 1.42.0–1.44.1 macro editor. Protocol reference: SOURCES.md.
 
 No input polling, key injection, firmware updates or global configuration saves.
 Definitions are global; the enable mask and PS shortcut change in RAM only.
@@ -15,10 +15,14 @@ from studio_slots import StudioClient, _DEVICE_LOCK,response_waits
 from remap_diagnostics import timed
 
 BUTTONS = ('↑','↓','←','→','□','×','○','△','L1','R1','L2','R2',
-           'Create','Options','L3','R3','PS','Touchpad','Mute')
+           'Create','Options','L3','R3','PS','Touchpad','Mute',
+           '', '', '', '', '터치패드 좌측 클릭', '터치패드 우측 클릭')
+# Bits 19..22 belong to Edge controls: preserve them as unsupported.
+BUTTON_MASK=sum(1<<i for i,name in enumerate(BUTTONS) if name)
 OUTPUTS = ('Keyboard','×','○','□','△','L1','R1','L3','R3','L2','R2',
            'Mouse left','Mouse right','Mouse middle','Wheel up','Wheel down',
-           'Create','Options','Touchpad','↑','↓','←','→')
+           'Create','Options','Touchpad','↑','↓','←','→','Gyro toggle','Gyro off','Gyro on')
+GYRO_OUTPUTS=frozenset(OUTPUTS[23:26])
 KEYS = {chr(65+i):4+i for i in range(26)}
 KEYS.update({str((i+1)%10):30+i for i in range(10)})
 KEYS.update({f'F{i+1}':58+i for i in range(12)})
@@ -75,12 +79,14 @@ def editable(raw):
     return (len(raw)==35 and ((raw[4]==0 and raw[5] in (0,2,6)) or is_swipe(raw))
             and (raw[17]!=0 or raw[5]&2 or raw[11] in (0,0x1b))
             and not any(raw[12:17]) and raw[18]==0 and raw[17]<len(OUTPUTS)
-            and not (int.from_bytes(raw[:4],'little') >> len(BUTTONS))
+            and (raw[17]<23 or raw[5]==0 and not any(raw[6:11]))
+            and not (int.from_bytes(raw[:4],'little') & ~BUTTON_MASK)
             and all(k==0 or k in KEYS.values() for k in raw[7:11]))
 
 def make_record(chord, output, keys='', hold=True, replace=True, label=''):
-    if not 0 < chord < (1 << len(BUTTONS)):raise ValueError('입력 버튼을 선택하세요.')
+    if chord<=0 or chord & ~BUTTON_MASK:raise ValueError('입력 버튼을 선택하세요.')
     if output not in OUTPUTS:raise ValueError('지원하지 않는 출력입니다.')
+    if output in GYRO_OUTPUTS:hold=False;replace=False
     if replace and not hold:raise ValueError('원본 입력 교체는 유지 방식에서 지원합니다.')
     raw=bytearray(35);raw[:4]=struct.pack('<I',chord)
     raw[5]=(2 if hold else 0)|(4 if replace else 0)
@@ -95,6 +101,7 @@ def make_record(chord, output, keys='', hold=True, replace=True, label=''):
 
 def describe(raw):
     if raw==EMPTY:return '—','—'
+    if len(raw)==35 and raw[17] in (23,24,25) and not editable(raw):return '기존 자이로 매크로 (보존)',('자이로 토글','자이로 끄기','자이로 켜기')[raw[17]-23]
     if not editable(raw):return '기존 고급 매크로 (보존)','Studio에서 편집'
     chord=int.from_bytes(raw[:4],'little')
     if is_swipe(raw):
@@ -145,7 +152,8 @@ class MacroClient:
     @timed("리맵 전체 읽기")
     def read(self):
         self.check();version=self.studio.firmware()
-        if version!='1.42.0':raise ValueError(f'검증된 편집 형식은 Studio 1.42.0입니다. 현재: {version}')
+        from firmware_compat import require
+        require(version)
         before=self.studio.profile()
         disabled=int.from_bytes(self.field(0x6c)[4:8],'little');ps=self.field(0x0e)[4]
         rows=tuple(self.packet(0x17,i) for i in range(32))
@@ -160,6 +168,9 @@ class MacroClient:
         if ps_enabled is True:disabled|=ps_rows(rows)
         if len(rows)!=32 or any(len(r)!=35 for r in rows) or not 0<=disabled<=0xffffffff:raise ValueError('Invalid macro table')
         changed=[i for i in range(32) if rows[i]!=original.rows[i]]
+        if any(r[17] in (23,24,25) and (i in changed or original.disabled&(1<<i) and not disabled&(1<<i)) for i,r in enumerate(rows)):
+            from firmware_compat import require_gyro
+            require_gyro(original.firmware)
         for i in changed:
             if not editable(original.rows[i]) or not editable(rows[i]):raise ValueError('고급 매크로는 보존해야 합니다.')
         active=[r for i,r in enumerate(rows) if not disabled&(1<<i) and r!=EMPTY]

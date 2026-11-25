@@ -15,6 +15,7 @@ class AudioPause:
         return tuple(getattr(self.app,name).get() for name in ('source','destination','scope','game','channel') if hasattr(self.app,name))
     def valid(self):
         try:
+            if getattr(self.app,'recovery_active',False):return False
             from xbox_settings_job import validate
             validate(self.app,self.xbox_binding)
             return not self.app.closing and self.app.intent_generation==self.intent and self.panel.target()==self.path and self.signature()==self.selection

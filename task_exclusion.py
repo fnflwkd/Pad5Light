@@ -5,14 +5,42 @@ def device_work_active(app):
     if getattr(getattr(app,'studio_window',None),'busy',False) is True or getattr(getattr(app,'remap_panel',None),'busy',False) is True:return True
     if getattr(getattr(app,'battery',None),'busy',False) is True:return True
     if getattr(getattr(app,'remap_panel',None),'preview_timer',None) is not None:return True
+    preview=getattr(getattr(getattr(app,'remap_panel',None),'device_preview',None),'thread',None)
+    if preview is not None and preview.is_alive() is True:return True
     engine=getattr(app,'engine',None)
     return bool(engine and getattr(engine,'thread',None) and engine.thread.is_alive() is True)
 
-def management_busy(app):
+def recovery_busy(app):
+    return getattr(app,'recovery_active',False) is True or getattr(getattr(app,'recovery_controller',None),'phase',None) in ('refresh','refresh_wait')
+
+def management_busy(app,*,readonly=False):
+    return bool(management_reason(app,readonly=readonly))
+
+def management_reason(app,*,readonly=False):
+    if getattr(app,'recovery_active',False) is True or not readonly and recovery_busy(app):
+        return getattr(app,'recovery_detail','연결 복구 완료 후 다시 시도하세요.')
     xbox=getattr(app,'xbox',None)
-    if xbox is None:return False
+    if xbox is None:return ''
     worker=getattr(xbox,'worker',None)
-    return getattr(xbox,'busy',False) is True or getattr(worker,'alive',False) is True and getattr(worker,'phase',None) in ('starting','stopping')
+    if getattr(xbox,'busy',False) is True:return 'Xbox 관리 작업이 끝난 뒤 진행하세요.'
+    if getattr(worker,'alive',False) is True and getattr(worker,'phase',None) in ('starting','stopping'):
+        return 'Xbox 시작·종료가 끝난 뒤 진행하세요.'
+    return ''
+
+def recovery_blockers(app):
+    """Explain the existing exclusion without releasing live owners."""
+    result=[]
+    for name,label in (('studio_window','Studio 설정'),('remap_panel','리맵 작업'),('battery','배터리 조회')):
+        if getattr(getattr(app,name,None),'busy',False) is True:result.append(label)
+    engine=getattr(app,'engine',None);thread=getattr(engine,'thread',None)
+    if thread is not None and thread.is_alive() is True:result.append('오디오 종료')
+    xbox=getattr(app,'xbox',None)
+    if getattr(xbox,'busy',False) is True:result.append('Xbox 관리 작업')
+    if getattr(getattr(xbox,'worker',None),'alive',False) is True:result.append('Xbox 종료')
+    shortcut=getattr(app,'shortcut',None)
+    thread=getattr(shortcut,'thread',None)
+    if thread is not None and thread.is_alive() is True or getattr(getattr(shortcut,'injector',None),'held',None):result.append('음소거 단축키 정리')
+    return ' · '.join(result) or '입력 테스트 정리'
 
 def source_settings_blocked(app):
     worker=getattr(getattr(app,'xbox',None),'worker',None)
@@ -20,4 +48,5 @@ def source_settings_blocked(app):
     if getattr(worker,'alive',False) is True and getattr(worker,'phase',None)=='running' and supported(worker):return False
     if getattr(worker,'source_active',False) is True:return True
     from xbox_remap_session import pending
-    return pending()
+    from device_read_state import selected_path
+    return pending(selected_path(app))

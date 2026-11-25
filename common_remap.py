@@ -1,4 +1,4 @@
-"""Explicit, one-time common mapping save for Studio 1.42.0 (config v19).
+"""Explicit, one-time common mapping save for Studio 1.42.0–1.44.1 (config v19/v20).
 
 No resident watcher. Slot activation loads the entire saved body; only macro
 mask/explicit PS shortcut consent are changed. Compare readable fields and
@@ -11,10 +11,11 @@ import os
 from pathlib import Path
 from datetime import datetime,timezone
 from common_remap_fields import FIELDS
+from firmware_compat import require,require_schema,saved_info
 
 class CommonRemap:
     def __init__(self,client,progress=lambda text:None):self.c=client;self.progress=progress
-    def packet(self,command,payload=b'',echo=b''):
+    def packet(self,command,payload=b'',echo=b'',*,allow_deferred=False):
         if command not in (0x0a,0x0d,0x15,0x12,9,8):raise ValueError('Unsupported common mapping command')
         self.c.check()
         packet=(bytes([0x80,0x66,command])+payload).ljust(64,b'\0')
@@ -27,7 +28,7 @@ class CommonRemap:
                 raise
             if len(raw)!=64 or raw[:3]!=bytes([0x84,0x66,command]) or raw[3]==0xfe:continue
             if raw[4:4+len(echo)]!=echo:continue
-            if raw[3]!=0:raise RuntimeError(f'프로필 명령 {command:02x} 실패/저장 미확정 ({raw[3]})')
+            if raw[3]!=0 and not (allow_deferred and command==9 and raw[3]==2):raise RuntimeError(f'프로필 명령 {command:02x} 실패/저장 미확정 ({raw[3]})')
             return raw
         raise TimeoutError('프로필 응답 없음 · 명령을 재전송하지 않았습니다.')
     def info(self,index):
@@ -73,7 +74,8 @@ class CommonRemap:
     def apply(self,original,rows,mask,disable_ps,folder,*,ps_enabled=None):
         if ps_enabled is True:mask|=ps_rows(rows)
         origin=original.profile.get('index')
-        if original.firmware!='1.42.0' or origin is None or original.profile.get('edited',True):
+        require(original.firmware)
+        if origin is None or original.profile.get('edited',True):
             raise ValueError('공통 저장 전 현재 Studio 프로필의 미저장 변경을 먼저 저장하고 다시 조회하세요. 저장된 프로필이 필요합니다.')
         if self.c.read()!=original:raise RuntimeError('장치 설정이 바뀌었습니다. 다시 조회하세요.')
         slots=[];plans=[]
@@ -82,7 +84,7 @@ class CommonRemap:
             self.progress(f'공통 적용 준비 · 프로필 {index+1}/32 확인')
             info=self.info(index)
             if not info['valid']:continue
-            if info['version']!=19:raise ValueError(f'{index+1}번은 구형 프로필입니다. Studio에서 확인·저장한 뒤 다시 시도하세요.')
+            require_schema(original.firmware,info['version'])
             oldmask=int.from_bytes(self.field(index,0x6c)[:4],'little');oldps=self.field(index,0x0e)[0]
             targetps=resolve(oldps,disable_ps,ps_enabled)
             if ps_input and targetps:raise ValueError(f'{index+1}번 프로필에 PS 단축키가 켜져 있습니다. Studio PS 단축키 사용을 해제하세요.')
@@ -112,17 +114,33 @@ class CommonRemap:
                 if self.info(index)!=info or self.body(index)!=before:raise RuntimeError('백업 이후 저장 프로필이 변경되었습니다.')
                 record(f'activating_{index}')
                 self.activate(index)
-                if self.body(None)!=before:raise RuntimeError('프로필 로드 시 다른 값이 정규화되었습니다. 해당 슬롯을 덮어쓰지 않았습니다.')
+                loaded=self.body(None)
+                expected_loaded=dict(fields=dict(before['fields']),effects=before['effects'])
+                require_schema(original.firmware,bytes.fromhex(loaded['fields']['0'])[0])
+                expected_loaded['fields']['0']=loaded['fields']['0']
+                migrated_serial=dict(fields=dict(expected_loaded['fields']),effects=expected_loaded['effects'])
+                migrating=info['version']==19 and bytes.fromhex(loaded['fields']['0'])[0]==20
+                if migrating:
+                    migrated_serial['fields']['13']=(bytes([1])+bytes(7)).hex()
+                if loaded!=expected_loaded:
+                    if not migrating or loaded!=migrated_serial:
+                        raise RuntimeError('프로필 로드 시 다른 값이 정규화되었습니다. 해당 슬롯을 덮어쓰지 않았습니다.')
+                    # The firmware migrates serial visibility on activation.
+                    # Preserve this saved profile's choice; do not re-enumerate USB.
+                    self.check_profile(info)
+                    self.c.studio.control_packet(1,0x0d,bytes.fromhex(before['fields']['13'])[:1])
+                    loaded=self.body(None)
+                    if loaded!=expected_loaded:raise RuntimeError('USB 시리얼 설정 보존 확인 실패 · 저장하지 않았습니다.')
                 oldmask=int.from_bytes(bytes.fromhex(before['fields'][str(0x6c)])[:4],'little')
                 oldps=bytes.fromhex(before['fields'][str(0x0e)])[0];targetps=resolve(oldps,disable_ps,ps_enabled)
                 write_policy(self.c,lambda:self.check_profile(info),oldmask,mask,oldps,targetps)
-                expected=dict(fields=dict(before['fields']),effects=before['effects'])
+                expected=dict(fields=dict(loaded['fields']),effects=loaded['effects'])
                 expected['fields'][str(0x6c)]=(mask.to_bytes(4,'little')+bytes(4)).hex()
                 if oldps!=targetps:expected['fields'][str(0x0e)]=(bytes([targetps])+bytes(7)).hex()
                 if self.body(None)!=expected:raise RuntimeError('저장 전 다른 설정 변화 감지 · 슬롯 저장 중단')
                 if self.info(index)!=info or self.body(index)!=before:raise RuntimeError('저장 직전 원본 프로필 변경 감지 · 저장 중단')
                 record(f'saving_{index}');self.save(info)
-                if self.info(index)!=info or self.body(index)!=expected:raise RuntimeError('프로필 저장 후 검증 실패')
+                if self.info(index)!=saved_info(info,expected,original.firmware) or self.body(index)!=expected:raise RuntimeError('프로필 저장 후 검증 실패')
                 journal['completed'].append(index);record(f'verified_{index}')
             if plans:
                 record('restoring_selected_profile');self.activate(origin)

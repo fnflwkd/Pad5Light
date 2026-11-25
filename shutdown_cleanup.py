@@ -19,7 +19,7 @@ class CaptureCleanup:
         if not self.busy:
             if self.temporary:
                 from temporary_remap import owned_pending,restore_owned
-                pending=owned_pending();recover_pending=restore_owned
+                pending=owned_pending();recover_pending=lambda:restore_owned(connected_only=True)
             else:
                 from process_audio import _PENDING,recover_pending
                 pending=bool(_PENDING)
@@ -33,6 +33,10 @@ class CaptureCleanup:
         try:error=self.jobs.get_nowait()
         except queue.Empty:return False
         self.busy=False
+        if error and self.temporary:
+            record_failure(error)
+            self.done=True
+            return True  # Durable journal is retried on the next connection.
         if error:
             saved=record_failure(error)
             note='오류 기록 저장 완료.' if saved else '오류 기록 저장 실패 · 화면 내용을 별도로 보관하세요.'

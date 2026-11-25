@@ -1,0 +1,33 @@
+소스에서 빌드하기 (Windows x64)
+
+인계 확인만을 위해 설치·테스트·빌드를 실행하지 마세요. 실제 개발/빌드 요청이 있을 때 사용합니다.
+배포 실행 ZIP은 Python 설치 없이 사용합니다. 소스 ZIP은 바로 실행하는 패키지가 아닙니다.
+
+1. Python 3.12 x64를 준비합니다. 다른 PC의 .venv를 복사하지 마세요.
+2. Zig 0.13.0 Windows x64를 아래 주소에서 받아 압축을 풉니다.
+   https://ziglang.org/download/0.13.0/zig-windows-x86_64-0.13.0.zip
+   SHA256: d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158
+   경로: 소스/work/native_toolchain/zig-windows-x86_64-0.13.0/zig.exe
+   Get-FileHash로 위 해시를 확인한 뒤 사용하세요.
+3. 소스 폴더에서 PowerShell을 열고 아래를 실행합니다.
+
+   py -3.12 -m venv .venv
+   $previousLocalAppData = $env:LOCALAPPDATA
+   $previousPythonUtf8 = $env:PYTHONUTF8
+   try {
+       $env:LOCALAPPDATA = Join-Path $PWD 'work/build-appdata'
+       $env:PYTHONUTF8 = '1'
+       .uild.ps1 -DistPath 'dist-local'
+   } finally {
+       $env:LOCALAPPDATA = $previousLocalAppData
+       $env:PYTHONUTF8 = $previousPythonUtf8
+   }
+
+build.ps1은 의존성 설치, Xbox DLL/모의 DLL 빌드, 전체 검사, ProcessCapture.exe 생성,
+PyInstaller 패키징과 라이선스 수집을 수행합니다. 드라이버를 설치하는 명령은 아닙니다.
+ProcessCapture.exe, Xbox DLL, vendor/vigem/DS5LightClient-source는 생성물이므로 소스 ZIP에서 제외했습니다.
+네이티브 빌드만 할 경우 .
+ativeuild-vigem.ps1 -PythonExe .venv/Scripts/python.exe 를 사용합니다.
+소스 ZIP의 vendor에 남은 공식 드라이버 설치파일은 앱의 선택적 드라이버 준비 기능에 필요한 의존성입니다.
+빌드 출력 dist-local/DS5Light 전체를 사용하세요. exe만 옮기면 실행되지 않습니다.
+이번 전달 실행본은 기존 검증 빌드이며, 위 절차를 이번 문서 작업에서 다시 실행하지 않았습니다.

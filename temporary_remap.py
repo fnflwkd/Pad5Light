@@ -61,12 +61,33 @@ def temporary(c,path,original,rows,mask,backup,ps_enabled=None,*,allow_edited=Fa
         from ps_policy import ps_rows
         expected=replace(expected,disabled=expected.disabled|ps_rows(rows))
     record=dict(path=bytes(path).hex(),original=old['original'] if old else pack(original),previous=pack(original),expected=pack(expected))
-    return apply_recorded(path,record,lambda:c.apply(original,rows,mask,False,backup,ps_enabled=ps_enabled,persist=False,allow_edited=allow_edited,backup=False))
+    def operation():
+        try:
+            return c.apply(original,rows,mask,False,backup,ps_enabled=ps_enabled,persist=False,allow_edited=allow_edited,backup=False)
+        except PreflightChanged:raise
+        except Exception as error:
+            # One verified RAM rollback, never an unbounded retry or flash write.
+            # A lost device/foreign edit leaves durable evidence for later recovery.
+            try:
+                current=c.read()
+                if not known_partial(current,original,expected):raise RuntimeError('현재 설정이 이번 변경 범위와 다릅니다.')
+                if not same(current,original):
+                    restored=c.apply(current,original.rows,original.disabled,False,backup,
+                        ps_enabled=bool(original.ps_shortcut),persist=False,backup=False,allow_edited=True)
+                    if not same(restored,original):raise RuntimeError('되돌리기 확인 실패')
+                if old is not None:atomic_json(file,old)
+                else:file.unlink();release(path)
+            except Exception as recovery:
+                raise RuntimeError(str(error)+' · 자동 되돌리기 미완료, 복구 기록 보존: '+str(recovery)) from error
+            raise RuntimeError(str(error)+' · 이번 임시 변경을 적용 직전 상태로 되돌렸습니다.') from error
+    return apply_recorded(path,record,operation)
+
 
 def known_partial(current,previous,expected):
     from xbox_remap_session import identity
     from ps_policy import ps_rows
-    return (current.firmware==previous.firmware==expected.firmware
+    from firmware_compat import macro_compatible
+    return (macro_compatible(current.firmware,previous.firmware) and macro_compatible(previous.firmware,expected.firmware)
         and identity(current.profile)==identity(previous.profile)==identity(expected.profile)
         and current.ps_shortcut in (previous.ps_shortcut,expected.ps_shortcut)
         and current.disabled in (previous.disabled,expected.disabled,previous.disabled|ps_rows(expected.rows))
@@ -95,10 +116,16 @@ def saved(c,path,original,rows,mask,disable_ps,backup,ps_enabled=None,*,allow_ed
     atomic_json(file,record)
     file.unlink();release(path);return result
 
+def ensure_xbox_restored(path):
+    from xbox_remap_session import pending as xbox_pending
+    if xbox_pending(path):
+        raise RuntimeError('같은 장치의 Xbox 리맵 복원이 남아 있어 임시 리맵 복구를 보류합니다.')
+
 @timed("임시 설정 복원")
 def restore(c,path):
     file=path_for(path)
     if not file.exists():return c.read()
+    ensure_xbox_restored(path)
     acquire(path);data=load(path)
     if data.get('phase')=='saving':raise RuntimeError('Pico 저장 완료 여부가 미확정입니다. 자동 복원을 중단했습니다. 설정을 다시 읽고 Pico에 저장을 재시도하세요.')
     current=c.read();original=unpack(data['original'])
@@ -114,10 +141,16 @@ def restore(c,path):
 
 def restore_connected(path):return device_operation(path,lambda c:restore(c,path))
 def owned_pending():return any(path_for(p).exists() for p in _owners)
-def restore_owned():
+def restore_owned(*,connected_only=False):
     failures=[]
+    if connected_only:
+        from studio_slots import devices
+        available={d['path'] for d in devices()}
+
     for path in tuple(_owners):
         if not path_for(path).exists():release(path);continue
+        if connected_only and path not in available:
+            release(path);continue  # Keep the journal for the next explicit read.
         try:restore_connected(path)
         except Exception as exc:failures.append(str(exc))
     if failures:raise RuntimeError(' · '.join(failures))
@@ -128,3 +161,38 @@ def retry_saved(c,path,backup):
     if record.get('phase') not in ('saving','committed'):raise RuntimeError('재시도할 Pico 저장 기록이 없습니다.')
     expected=unpack(record['expected']);current=c.read()
     return saved(c,path,current,expected.rows,expected.disabled,False,backup,ps_enabled=bool(expected.ps_shortcut))
+
+
+def recover_previous(paths,valid=None):
+    """Bounded startup/explicit-read recovery; absent and owned devices skipped."""
+    errors=[]
+    for path in dict.fromkeys(paths):
+        if path in _owners or not path_for(path).exists():continue
+        try:
+            ensure_xbox_restored(path)
+            def recover_current(c):
+                acquire(path)
+                record=load(path);current=c.read()
+                phase=record.get('phase','temporary')
+                known=any(same(current,unpack(record[k])) for k in ('original','previous','expected')) or known_partial(current,unpack(record['previous']),unpack(record['expected']))
+                if phase in ('temporary','restoring') and known:return restore(c,path)
+                # Uncertain flash results are not re-saved automatically.
+                # Preserve the currently observed state and all old evidence.
+                if c.read()!=current:raise RuntimeError('조회 중 장치 설정 변경')
+                from recovery_archive import archive
+                archive(path_for(path),record,current)
+            if valid is None:device_operation(path,recover_current)
+            else:device_operation(path,recover_current,valid)
+        except Exception as exc:errors.append(str(exc))
+        finally:
+            # Failed prior-run recovery must not become an owned edit that
+            # repeatedly prompts again during shutdown.
+            release(path)
+    return errors
+
+
+def previous_pending(path=None):
+    if path is not None:return bytes(path) not in _owners and path_for(path).exists()
+    if not folder().exists():return False
+    owned={path_for(p) for p in _owners}
+    return any(p not in owned for p in folder().glob('*.json'))
