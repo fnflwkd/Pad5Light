@@ -41,10 +41,5 @@ def build(output=DEFAULT_OUTPUT, *, source=SOURCE):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument('--with-reference', action='store_true',
-                        help='also build the isolated waveform host test reference')
     args = parser.parse_args()
     print(build(args.output))
-    if args.with_reference:
-        print(build(DEFAULT_OUTPUT.with_name('studio_waveform_reference.dll'),
-                    source=ROOT / 'tests/reference/studio/waveform_reference.cpp'))

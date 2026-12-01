@@ -105,3 +105,5 @@ UI8 common profile save protocol reviewed against https://github.com/artzox/DS5D
 ### 2026-12-01 standalone QA134 performance correction
 
 The local bridge copy `vendor/ds5audio_original.py` now accelerates only complete-frame front-channel byte extraction. Its original MIT notice remains in `vendor/LICENSE-Studio.txt`. The exact pre-change upstream-derived file is preserved in `tests/fixtures/ds5audio_before_qa134.py` (SHA256 `b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390`). This is a local QA modification, not a new upstream or official release. See `docs/qa-134-final-dsp.md` for scope, source commit, fallback behavior and independent original-code comparison.
+
+Studio-derived license texts: licenses/Studio-derived/. Development/reference paths mentioned in historical entries are preserved in Git tag v1.4.0-beta.

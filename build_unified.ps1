@@ -1,7 +1,7 @@
 param([string]$PythonExe = '.venv/Scripts/python.exe', [string]$DistPath = 'dist-pad5', [string]$QaReportDir = 'reports/unified-build')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-if (!(Test-Path -LiteralPath $PythonExe)) { throw 'Python environment missing; see UNIFIED_README.md' }
+if (!(Test-Path -LiteralPath $PythonExe)) { throw 'Python environment missing; see docs/BUILD_PAD5LIGHT.md' }
 New-Item -ItemType Directory -Force 'build/native', $QaReportDir | Out-Null
 $env:PYTHONUTF8 = '1'
 $env:PYTHONNOUSERSITE = '1'
@@ -14,14 +14,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
 # Fail before compiling/freezing instead of producing a GUI-less executable.
 & $PythonExe -c "import tkinter; print('Tcl preflight:', tkinter.Tcl().eval('info patchlevel'))"
 if ($LASTEXITCODE -ne 0) { throw 'Tcl preflight failed; build from an environment with access to the Python Tcl/Tk installation' }
-& $PythonExe scripts/build_studio_runtime.py --with-reference
+& $PythonExe scripts/build_studio_runtime.py
 if ($LASTEXITCODE -ne 0) { throw 'Native Studio runtime build failed' }
 & "$PSScriptRoot/native/build-vigem.ps1" -PythonExe $PythonExe
 if ($LASTEXITCODE -ne 0) { throw 'Native ViGEm client build failed' }
 & $PythonExe scripts/build_qa134_helper.py --receipt build/unified-helper-build.json
 if ($LASTEXITCODE -ne 0) { throw 'Process capture helper build failed' }
-& $PythonExe scripts/run_unified_qa.py --report-dir $QaReportDir --label full-suite
-if ($LASTEXITCODE -ne 0) { throw 'Isolated DS5Light and unified full regression failed' }
 & $PythonExe scripts/unified_build_provenance.py snapshot build/unified-build-inputs.json
 if ($LASTEXITCODE -ne 0) { throw 'Unified build input snapshot failed' }
 # Preserve existing Xbox/HidHide installer flow; exclude only Python caches.

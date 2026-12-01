@@ -14,19 +14,18 @@ from scripts.unified_build_provenance import APPLICATION, digest, tree_files, va
 
 
 def source_files():
-    # Keep source/build inputs and their notices; omit audit output and legacy artwork.
-    paths = set(ROOT.glob('*.py')) | set(ROOT.glob('*.ps1'))
-    paths.update(ROOT.glob('requirements*.txt'))
+    # Public source: executable/build inputs, user guides and required notices.
+    paths = {p for p in ROOT.glob('*.py') if not p.name.startswith('test_')}
+    paths.add(ROOT / 'build_unified.ps1')
+    for pattern in ('README*', 'SETUP*', 'CHANGELOG*.md', 'LICENSE*.txt'):
+        paths.update(ROOT.glob(pattern))
     paths.update(ROOT / name for name in (
-        'AGENTS.md', 'status.md', 'LICENSE.txt', 'LICENSE_EN.txt', 'SOURCES.md',
-        'README.md', 'README_EN.md', 'CHANGELOG.md', 'CHANGELOG_EN.md',
-        'UNIFIED_README.md', 'XINPUTLIGHT_README.md', 'default_config.json',
-        'README.txt', 'README_KO.txt', 'SETUP.md', 'SETUP_KO.md', 'DEVICE_SETTINGS_KO.txt', 'REMAPPING_KO.md', 'XBOX_KO.txt',
-        '.gitattributes', 'version_info.txt', 'pad5_version_info.txt',
-        'assets/dualsense-ui.png', 'assets/CONTROLLER_ART.md', 'assets/ATTRIBUTION.md'))
-    for name in ('scripts', 'docs', 'tests', 'studio-presets', 'licenses', 'native', 'vendor', 'assets/pad5'):
-        paths.update(p for p in tree_files(ROOT / name)
-                     if p.suffix.lower() not in {'.log', '.obj', '.pdb'})
+        '.gitattributes', '.gitignore', 'SOURCES.md', 'default_config.json',
+        'requirements.txt', 'requirements-build.txt', 'pad5_version_info.txt',
+        'DEVICE_SETTINGS_KO.txt', 'REMAPPING_KO.md', 'XBOX_KO.txt',
+        'DISTRIBUTION_POLICY_KO.md'))
+    for name in ('scripts', 'docs', 'studio-presets', 'licenses', 'native', 'vendor', 'assets'):
+        paths.update(tree_files(ROOT / name))
     return sorted(p for p in paths if p.is_file())
 
 
@@ -45,7 +44,7 @@ def package(folder):
     studio = folder / 'THIRD_PARTY/Studio-derived'
     studio.mkdir(parents=True, exist_ok=True)
     for name in ('MPL-2.0.txt', 'LICENSE-MIT.txt', 'README.md'):
-        shutil.copy2(ROOT / 'tests/reference/studio' / name, studio / name)
+        shutil.copy2(ROOT / 'licenses/Studio-derived' / name, studio / name)
     vigem = folder / 'THIRD_PARTY/DS5Light-ViGEm'
     shutil.copytree(ROOT / 'vendor/vigem/DS5LightClient-notices', vigem, dirs_exist_ok=True)
     for name in ('NOTICE.txt', 'LICENSE-ViGEmClient.txt', 'ViGEmBus-LICENSE.txt', 'DS5LightClient-manifest.json'):
@@ -71,7 +70,7 @@ def package(folder):
         'Firmware 2.0.1/protocol 1.24 DS/DualSense is the conditional profile, not hardware certification.\n'
         'No firmware setting writes, complete neutral readback, firmware flush or physical-zero ACK.\n'
         'Simulation is test-only; physical device compatibility is unverified.\n'
-        'See docs/bridge-feasibility.md and docs/unified-architecture.md in Pad5Light-source.zip.\n',
+        'See docs/USER_GUIDE_EN.md in Pad5Light-source.zip.\n',
         encoding='utf-8')
     (folder / 'MODIFICATIONS.txt').write_text(
         'Pad5Light 1.4.0 Beta (formerly DS5Light), 2026-12-02.\n'
@@ -79,7 +78,7 @@ def package(folder):
         'DS5Light public content reference: da5a9d8ebcc2eb517c09a3a6ce0f7eaf1b0273dd.\n'
         'Local DS5Light 1.3.4 QA source: 64b77a57030bb89b42beb09fd3260bfd6acd7a8b.\n'
         'QA product freeze: b3ca21d92df22f3c27a28eec8c4be84f444d7a88.\n'
-        'Reviewed intent merge; no established common Git ancestor. See docs/ds5-qa-integration.md.\n'
+        'Reviewed intent merge; no established common Git ancestor. Historical notes: Git tag v1.4.0-beta.\n'
         'Studio-derived DSP base: 76b2e0a762a6b0d73a9d512a68e2282fb29207cb.\n'
         'One GUI selects one active output; switching stops and cleans the old session.\n'
         'Existing Studio PCM path and separate PC Studio-derived XInput path are preserved.\n'

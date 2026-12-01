@@ -14,8 +14,6 @@ try {
     $common = @('c++','-shared','-O2','-g0','-std=c++17','-DSTRSAFE_NO_DEPRECATE','-DVIGEM_DYNAMIC','-DVIGEM_EXPORTS','-DUNICODE','-D_UNICODE','-I','native/vigem-client/include','native/vigem-client/src/ViGEmClient.cpp','-lsetupapi')
     & $ZigExe @common -o (Join-Path $buildDir 'DS5LightViGEmClient.dll')
     if ($LASTEXITCODE -ne 0) { throw 'ViGEm client build failed' }
-    & $ZigExe @common -DDS5LIGHT_TESTING -o (Join-Path $buildDir 'DS5LightViGEmClient-test.dll')
-    if ($LASTEXITCODE -ne 0) { throw 'ViGEm test client build failed' }
     Copy-Item -LiteralPath (Join-Path $buildDir 'DS5LightViGEmClient.dll') -Destination 'vendor/vigem/DS5LightViGEmClient.dll'
     & $PythonExe native/package-vigem.py --zig-root (Split-Path $ZigExe -Parent)
     if ($LASTEXITCODE -ne 0) { throw 'ViGEm source/notice manifest failed' }
