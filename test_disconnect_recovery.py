@@ -45,6 +45,17 @@ class CloseTests(unittest.TestCase):
         app=NS(engine=object(),stop=Mock(),prepare_device_read=Mock())
         App.refresh_device(app)
         self.assertTrue(app.device_read_after_stop);app.stop.assert_called_once();app.prepare_device_read.assert_not_called()
+    def test_close_leaves_temporary_journal_when_input_preview_cannot_finish(self):
+        from app import App
+        app=NS(closing=False,engine=None,studio_window=Mock(busy=False),remap_panel=Mock(busy=False),root=Mock(),stop=Mock(),
+               shortcut=Mock(),battery=Mock(),save_session=Mock(return_value=True),close_callback=Mock())
+        app.remap_panel.stop_preview.return_value=False
+        with patch('temporary_remap.restore_owned') as restore,patch('temporary_remap.owned_pending',return_value=True),patch('shutdown_cleanup.record_failure') as record:
+            App.close(app)
+        self.assertEqual(app.remap_panel.stop_preview.call_count,2)
+        restore.assert_not_called()
+        record.assert_called_once()
+        app.close_callback.assert_called_once()
 
 class ReconnectUITests(unittest.TestCase):
     setUp=studio.StudioUITests.setUp
@@ -57,7 +68,7 @@ class ReconnectUITests(unittest.TestCase):
         def recover(**kwargs):pending[0]=False
         with patch('xbox_remap_session.pending',side_effect=lambda path=None:pending[0]),patch('xbox_remap_session.recover_all',side_effect=recover) as restore,patch('hidhide.pending',return_value=False):
             self.p.discover();self.pump(.9)
-        restore.assert_called_once_with(connected_only=True,preserve_current=True);self.assertTrue(self.p.connected);self.assertTrue(self.p.intensity_known)
+        restore.assert_called_once_with(connected_only=True,preserve_current=True,connected_paths=[b'mock']);self.assertTrue(self.p.connected);self.assertTrue(self.p.intensity_known)
         self.assertEqual(worker.status,'OFF');self.assertIsNone(worker.run_error);self.assertIsNone(worker.cleanup_error)
     def test_absent_read_finishes_without_trying_missing_device(self):
         self.pump()
@@ -65,6 +76,28 @@ class ReconnectUITests(unittest.TestCase):
             self.p.discover();self.pump()
         restore.assert_not_called();self.assertFalse(self.p.busy);self.assertFalse(self.p.connected)
         self.assertEqual(str(self.p.refresh['state']),'normal')
+    def test_discovery_cannot_unhide_until_virtual_pad_cleanup_succeeds(self):
+        self.pump()
+        with patch('xbox_backend.pending_cleanup',return_value=True),patch('xbox_backend.recover_pending',side_effect=RuntimeError('virtual pad in use')) as backend,patch('hidhide.pending',return_value=True),patch('hidhide.recover_all') as unhide:
+            self.p.discover();self.pump()
+        backend.assert_called_once();unhide.assert_not_called()
+        self.assertIn('virtual pad in use',self.p.recovery_warning)
+    def test_manual_read_of_disconnected_device_rolls_back_before_loading_without_adopting_peer(self):
+        from device_read_state import disconnected
+        self.pump();a=self.app;a.studio_window=self.p
+        disconnected(a,b'mock')
+        order=[]
+        with patch('studio_ui.devices',return_value=[{'path':b'other'}]) as devices,patch('temporary_remap.release',side_effect=lambda path:order.append(('release',path))),patch('xbox_remap_session.pending',return_value=True),patch('xbox_remap_session.recover',side_effect=lambda path,**kw:order.append(('xbox',path))),patch('temporary_remap.recover_previous',side_effect=lambda paths:order.extend(('temporary',path) for path in paths) or []):
+            self.p.discover();self.pump(.6)
+            self.assertEqual(self.p.device.current(),-1)
+            self.assertFalse(self.p.connected)
+            self.assertEqual(a.reconnect_path,b'mock')
+            self.assertEqual(order,[('release',b'mock')])
+            devices.return_value.append({'path':b'mock'})
+            self.p.discover();self.pump(.8)
+        self.assertEqual(order[-3:],[('release',b'mock'),('xbox',b'mock'),('temporary',b'mock')])
+        self.assertEqual(self.p.paths[self.p.device.current()],b'mock')
+        self.assertTrue(self.p.connected)
     def test_native_audio_return_restores_connected_and_strengths(self):
         from guard_ui_sync import sync
         self.pump();p=self.p
@@ -98,7 +131,7 @@ class RecoveryWorkflowTests(unittest.TestCase):
         ui.worker.run_error='read error'
         ui.worker.set_cleanup_errors([CleanupIssue('rumble','USB absent')])
         ui.jobs.put(('trouble_restore','restored',None));ui.tick()
-        self.assertIsNone(ui.worker.run_error);self.assertIsNone(ui.worker.cleanup_error)
+        self.assertIsNone(ui.worker.run_error);self.assertEqual(ui.worker.cleanup_error,'USB absent')
         ui.app.remap_panel.invalidate_snapshot.assert_not_called()
         ui.app.root.after_idle.assert_not_called()
         self.assertEqual(ui.submit.call_args.args[0],'trouble_probe')

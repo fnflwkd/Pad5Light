@@ -1,5 +1,6 @@
-import copy,json,tempfile,threading,unittest
+import copy,json,sys,tempfile,threading,unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock,patch
 from test_common_remap import ProfileDevice
 from remapping import MacroClient
@@ -52,9 +53,10 @@ class DeviceSettingsTests(unittest.TestCase):
         self.assertFalse(self.d.saved)
     def test_lock_timeout_never_opens_device(self):
         lock=Mock();lock.acquire.return_value=False
-        with patch('studio_slots._DEVICE_LOCK',lock),patch('hid.device') as device:
+        hid=SimpleNamespace(device=Mock())
+        with patch('studio_slots._DEVICE_LOCK',lock),patch.dict(sys.modules,{'hid':hid}):
             with self.assertRaises(TimeoutError):run_device(b'fake',action='read_profile')
-            device.assert_not_called();lock.release.assert_not_called()
+            hid.device.assert_not_called();lock.release.assert_not_called()
     def test_lock_released_after_error(self):
         lock=Mock();lock.acquire.return_value=True
         with patch('studio_slots._DEVICE_LOCK',lock):

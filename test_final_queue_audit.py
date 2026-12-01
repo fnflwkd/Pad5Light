@@ -16,7 +16,7 @@ class QueueAuditTests(unittest.TestCase):
     def test_target_changed_while_queued_still_rejected(self):
         jobs=DeviceJobs();w=NS(alive=True,phase='running',path=b'active',stop_event=threading.Event(),settings_jobs=jobs)
         app=NS(closing=False,xbox=NS(worker=w));fn=Mock()
-        def dispatch(worker,checked):
+        def dispatch(worker,checked,**kwargs):
             worker.path=b'other';return checked()
         with patch.object(jobs,'submit',side_effect=dispatch):
             with self.assertRaisesRegex(RuntimeError,'대상 장치'):run(app,fn,path=b'active')

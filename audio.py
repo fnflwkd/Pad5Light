@@ -18,8 +18,34 @@ from channel_mix import ChannelMixer
 from windows_audio import attach_endpoint_ids
 from runtime_guard import RuntimeGuard, DeviceTemporarilyAbsent
 from stereo_duplicate import StereoDuplicator
+from pcm_processing import suppress_stereo_pcm
+from input_resampler import StreamingStereoResampler
 
 ORIGINAL = Path(__file__).parent/'vendor/ds5audio_original.py'
+
+# Failed teardown owners remain available to standalone shutdown/recovery as
+# well as the integrated engine owner. Completed workers do not prove cleanup.
+_PENDING=set()
+_CLEANUP_LOCK=threading.RLock()
+_RECOVERY_LOCK=threading.RLock()
+
+def pending_cleanup():
+    with _CLEANUP_LOCK:return bool(_PENDING)
+
+def recover_pending():
+    # Do not hold the registry lock while entering an engine's resource lock.
+    # Serialize retries too: inventory owners are raw PyAudio instances without
+    # the engine wrapper's idempotent terminate method.
+    with _RECOVERY_LOCK:
+        with _CLEANUP_LOCK:pending=tuple(_PENDING)
+        errors=[]
+        for owner in pending:
+            try:
+                owner.terminate()
+                with _CLEANUP_LOCK:_PENDING.discard(owner)
+            except Exception as exc:errors.append(str(exc))
+        if errors:raise RuntimeError('오디오 정리 미확인: '+' · '.join(errors))
+        return len(pending)
 
 def original_namespace(pyaudio_module=pa):
     # Keep original functions/constants verbatim. Omit launcher-only imports-in-try,
@@ -46,7 +72,11 @@ def devices():
     try:
         api=p.get_host_api_info_by_type(pa.paWASAPI)['index']
         return attach_endpoint_ids([dict(d) for d in p.get_device_info_generator() if d['hostApi']==api])
-    finally: p.terminate()
+    finally:
+        try:p.terminate()
+        except Exception:
+            with _CLEANUP_LOCK:_PENDING.add(p)
+            raise
 
 def bridge_conflict():
     # Skip shell startup only when native enumeration proves no other Python candidate.
@@ -75,7 +105,10 @@ class InstanceLock:
             self.kernel.CloseHandle(self.handle); self.handle=None
 
 class OutputProcessor:
-    """Input is the original bridge's final interleaved 4ch int16 bytes."""
+    """Studio 4ch int16 adapter; xinputlight delegates stereo PC suppression.
+
+    Preserves DS5Light policy, filter lifecycle, quantization and packing.
+    """
     def __init__(self): self.processor=None; self.last_policy=None
     def prepare(self, controls):
         if controls.mode=='normal' and not controls.bypass and self.processor is None:
@@ -92,9 +125,7 @@ class OutputProcessor:
             self.processor=Processor()
         self.last_policy='filtered'
         x=np.frombuffer(data,'<i2').reshape(-1,4)[:,:2].astype(np.float32)/32768
-        out=np.empty_like(x)
-        for i in range(0,len(x),240):
-            out[i:i+240]=self.processor.process(x[i:i+240],controls,now=time.perf_counter())
+        out=suppress_stereo_pcm(x,controls,self.processor,clock=time.perf_counter)
         pcm=np.clip(np.rint(out*32768),-32768,32767).astype('<i2')
         return np.tile(pcm,(1,2)).tobytes()
 
@@ -116,16 +147,23 @@ class Engine:
         self.phase="idle";self.startup_steps_ms={}
         self.desired_controls=controls;self.filter_thread=None;self.filter_ready=None
         self.filter_error=None;self.filter_preparing=False
+        self.controls_lock=threading.Lock()
+        # Retain transport owners even when the legacy run() swallows close
+        # failures. Exclusive output handoff requires confirmed cleanup.
+        self._owned_streams=[];self._owned_pa=[];self.cleanup_error=''
+        self._resource_lock=threading.RLock()
+        self._input_resampler=StreamingStereoResampler()
     def request_controls(self, controls):
         """UI-thread request. Cold filter construction never runs in Stream.write."""
-        self.desired_controls=controls
-        if controls.bypass or controls.mode!='normal' or (self.output_processor.processor is not None
-                and self.controls.mode=='normal' and not self.controls.bypass
-                and self.output_processor.last_policy not in ('bypass','pure')):
-            self.controls=controls
-            return
-        if self.filter_ready is not None or self.filter_preparing:return
-        self.filter_preparing=True;self.filter_error=None
+        with self.controls_lock:
+            self.desired_controls=controls
+            if controls.bypass or controls.mode!='normal' or (self.output_processor.processor is not None
+                    and self.controls.mode=='normal' and not self.controls.bypass
+                    and self.output_processor.last_policy not in ('bypass','pure')):
+                self.controls=controls
+                return
+            if self.filter_ready is not None or self.filter_preparing:return
+            self.filter_preparing=True;self.filter_error=None
         def prepare():
             try:
                 processor=Processor()
@@ -136,8 +174,10 @@ class Engine:
         try:self.filter_thread.start()
         except Exception as exc:self.filter_preparing=False;self.filter_error=str(exc)
     def apply_prepared_controls(self):
-        processor=self.filter_ready
-        if processor is not None and not self.stop_event.is_set():
+        if self.filter_ready is None:return
+        with self.controls_lock:
+            if self.stop_event.is_set():return
+            processor=self.filter_ready
             self.filter_ready=None
             self.output_processor.processor=processor
             self.output_processor.last_policy=None
@@ -160,18 +200,55 @@ class Engine:
             self.status='오류: '+str(exc);self.errors+=1
         finally:
             if self.process_pid:
-                try:
-                    from process_audio import recover_pending
-                    if self.process_stream:self.process_stream.close()
-                    recover_pending()
-                except Exception as exc:
-                    self.status='오류: '+str(exc);self.errors+=1
+                from process_audio import recover_pending as recover_process
+                errors=[];stream_error=None
+                if self.process_stream:
+                    try:self.process_stream.close()
+                    except Exception as exc:stream_error=exc
+                # A failed primary helper must not skip other pending helpers.
+                try:recover_process()
+                except Exception as exc:errors.append(str(exc))
+                if stream_error is not None and getattr(self.process_stream,'cleanup_complete',False) is not True:
+                    errors.insert(0,str(stream_error))
+                if errors:
+                    self.status+=' · 게임 캡처 정리 오류: '+' · '.join(errors);self.errors+=1
+            if not self.cleanup_resources():
+                self.status+=' · '+self.cleanup_error;self.errors+=1
             self.phase='finished'
             self.finished.set()
     def stop(self):
         self.stop_event.set()
         if self.thread: self.thread.join(timeout=4)
-        return not self.thread or not self.thread.is_alive()
+        if self.thread and self.thread.is_alive():return False
+        return self.cleanup_resources()
+    @property
+    def cleanup_pending(self):
+        with self._resource_lock:return bool(self._owned_streams or self._owned_pa)
+    @property
+    def transport_ready(self):
+        """Current input/output pair, distinct from the diagnostic open history."""
+        active=self.active_streams()
+        return bool(active['input'] and active['output'])
+    def active_streams(self):
+        with self._resource_lock:
+            active=[stream.kwargs for stream in self._owned_streams if not stream.closing]
+        return {kind:sum(bool(row.get(kind)) for row in active) for kind in ('input','output')}
+    def cleanup_resources(self):
+        """Retry retained stream/PortAudio owners only after transport stops."""
+        failures=[]
+        with self._resource_lock:
+            for stream in tuple(self._owned_streams):
+                try:stream.stop_stream()
+                except Exception:pass  # close() is still required after stop fails.
+                try:stream.close()
+                except Exception as exc:failures.append('오디오 스트림 종료: '+str(exc))
+            # Each host retries its own streams and only then its context.
+            # A failure in one host must not skip cleanup of other owners.
+            for host in tuple(self._owned_pa):
+                try:host.terminate()
+                except Exception as exc:failures.append('PortAudio 종료: '+str(exc))
+            self.cleanup_error='\n'.join(failures)
+            return not self.cleanup_pending
     def stats(self):
         a=list(self.times)
         return dict(status=self.status,blocks=self.blocks,errors=self.errors,peak=self.peak,startup_steps_ms=dict(self.startup_steps_ms),
@@ -180,6 +257,7 @@ class Engine:
             drop_underrun='원본 방식: 드라이버 손실 횟수 계측 안 함',pure=self.provider.status,
             process_pid=self.process_pid,process_channels=self.process_channels if self.process_pid else None,
             capture_channels=self.capture_channels,capture_layout=self.capture_layout,phase=self.phase,
+            cleanup_pending=pending_cleanup(),active_streams=self.active_streams(),
             ah=self.guard.ah if self.guard else None,last_ah=self.guard.last_ah if self.guard else None,
             capture_queue_ms=self._summary(self.capture_queue_ms),output_write_ms=self._summary(self.write_ms),
             latency_note="Driver estimates and queue/write timings; not acoustic-to-haptic latency",
@@ -193,10 +271,27 @@ class Engine:
     def _run(self):
         engine=self
         class Stream:
-            def __init__(self,stream,kwargs):
+            def __init__(self,stream,kwargs,host=None):
                 self.stream,self.kwargs=stream,kwargs
+                self.host=host
+                self.closing=False
+                self.closed=False
                 self.channel_mixer=ChannelMixer()
-                if kwargs.get('input'): engine.capture_channels=kwargs['channels']
+                if kwargs.get('input'):
+                    engine.capture_channels=kwargs['channels']
+                    engine._input_resampler.reset()
+                with engine._resource_lock:engine._owned_streams.append(self)
+            def close(self):
+                # A failed/pending close is retained for cleanup, not reported
+                # as a ready live stream during reconnect or shutdown.
+                with engine._resource_lock:
+                    if self.closed:return
+                    self.closing=True
+                    self.stream.close()
+                    self.closed=True
+                    if self in engine._owned_streams:engine._owned_streams.remove(self)
+                    if engine.phase=='running':
+                        engine.phase='stopping' if engine.stop_event.is_set() else 'reconnecting'
             def __getattr__(self,name): return getattr(self.stream,name)
             def read(self,n,**kwargs):
                 # Only a cancellable wait; read size/data/PortAudio policy unchanged.
@@ -236,15 +331,37 @@ class Engine:
                     engine.peak=float(np.max(np.abs(np.frombuffer(data,'<i2').astype(np.int32))))/32768
         class PA:
             def __init__(self):
+                if engine.cleanup_pending and not engine.cleanup_resources():
+                    raise RuntimeError(engine.cleanup_error or '이전 오디오 자원 종료 미확인')
+                recover_pending();engine._check()
                 if engine.guard:
                     def waiting():
                         engine.phase='reconnecting'
                         engine.status='Disconnected · waiting to reconnect (Stop cancels)'
                     engine.guard.wait_for_return(waiting)
+                self.closed=False
                 self.actual=engine.measure_startup('portaudio_init',pa.PyAudio)
+                with engine._resource_lock:engine._owned_pa.append(self)
                 api=self.actual.get_host_api_info_by_type(pa.paWASAPI)['index']
                 self.rows=attach_endpoint_ids([dict(d) for d in self.actual.get_device_info_generator() if d['hostApi']==api])
             def __getattr__(self,name): return getattr(self.actual,name)
+            def terminate(self):
+                with engine._resource_lock:
+                    if self.closed:return
+                    failures=[]
+                    for stream in tuple(engine._owned_streams):
+                        if stream.host is self:
+                            try:stream.close()
+                            except Exception as exc:failures.append(str(exc))
+                    if not failures:
+                        try:self.actual.terminate()
+                        except Exception as exc:failures.append(str(exc))
+                    if failures:
+                        with _CLEANUP_LOCK:_PENDING.add(self)
+                        raise RuntimeError('PortAudio 종료 실패: '+' · '.join(failures))
+                    self.closed=True
+                    if self in engine._owned_pa:engine._owned_pa.remove(self)
+                    with _CLEANUP_LOCK:_PENDING.discard(self)
             def get_device_info_by_index(self,index):
                 if index==-7007:
                     return dict(name='게임 PID '+str(engine.process_pid),defaultSampleRate=48000,maxInputChannels=engine.process_channels)
@@ -263,12 +380,14 @@ class Engine:
                 if kwargs.get('input') and kwargs.get('input_device_index')==-7007:
                     engine.process_stream=ProcessCaptureStream(engine.process_pid,engine.process_channels)
                     engine.latencies['input_s']=None
-                    return Stream(engine.process_stream,kwargs)
+                    return Stream(engine.process_stream,kwargs,self)
                 if kwargs.get('input'):
                     d=self.actual.get_device_info_by_index(kwargs['input_device_index'])
                     if 'dualsense' in d['name'].lower():
                         raise OSError('자기 출력 재캡처 차단')
+                engine._check()
                 s=engine.measure_startup('output_open' if kwargs.get('output') else 'input_open',lambda:self.actual.open(**kwargs))
+                wrapped=Stream(s,kwargs,self)
                 engine.opens.append(dict(kwargs)); engine.opens=engine.opens[-8:]
                 if kwargs.get('input'): engine.latencies['input_s']=s.get_input_latency()
                 else:
@@ -276,9 +395,9 @@ class Engine:
                     engine.status='연결됨 · 기존 브리지 전송'+(' · 무음 시험' if engine.silent else '')
                     if engine.process_pid: engine.status='게임 전용 PID '+str(engine.process_pid)+(' · 무음 시험' if engine.silent else '')
                 if engine.stop_event.is_set():
-                    s.close();engine._check()
-                engine.phase="running"
-                return Stream(s,kwargs)
+                    wrapped.close();engine._check()
+                if engine.transport_ready:engine.phase="running"
+                return wrapped
         class PAModule:
             PyAudio=PA
             def __getattr__(self,name): return getattr(pa,name)
@@ -287,6 +406,7 @@ class Engine:
             def sleep(self,seconds):
                 engine.stop_event.wait(seconds); engine._check()
         ns=original_namespace(PAModule()); ns['time']=Clock()
+        ns['resample_stereo']=self._input_resampler
         install_duplicate(ns)
         if self.process_pid:
             # Legacy reconnect code can fall back to the default device. Never
@@ -294,10 +414,13 @@ class Engine:
             ns['find_loopback_by_name']=lambda p,name:-7007
             ns['find_default_loopback']=lambda p:-7007
         try:
+            self._check();recover_pending()
             self.measure_startup('bridge_check',bridge_conflict);self._check()
             self.measure_startup('filter_prepare',lambda:self.output_processor.prepare(self.controls));self._check()
             self.guard=RuntimeGuard(self.stop_event,self.studio_path,self.process_pid,expected_process=self.expected_process)
+            self._check()
             ds=self.measure_startup('audio_device_list',devices)
+            self._check()
             # Selection is constrained on every open, including legacy retries.
             def output_index(p,debug=False):
                 self._check()
@@ -322,15 +445,19 @@ class Engine:
                 if name is None: return None
                 found=[d for d in ds if d['name']==name and (d.get('isLoopbackDevice') if is_input else d['maxOutputChannels']>=4)]
                 if len(found)!=1: raise RuntimeError('선택한 장치 없음/중복: 다시 선택하세요')
+                # PortAudio indices can be reused between this enumeration and
+                # PA.open. Keep the named endpoint/format, not only its index.
+                if is_input:self.guard.expect_input(found[0])
                 return found[0]['index']
             args=SimpleNamespace(list=False,in_index=-7007 if self.process_pid else index(self.input_name,True),out_index=index(self.output_name,False),
                 capture_name=None,auto_capture=False,wait_device=30.,map='duplicate',verbose=False)
             code=ns['run'](args)
             if code: self.status='브리지 오류: '+ns['sys'].stderr.getvalue()[-600:]; self.errors+=1
-            else: self.status='정지'
+            else: self.status='정지'+(': '+self.guard.error if self.guard and self.guard.error else '')
         except KeyboardInterrupt: self.status='정지'+(': '+self.guard.error if self.guard and self.guard.error else '')
         except Exception as exc: self.status='오류: '+str(exc); self.errors+=1
         finally:
+            self.stop_event.set()
             self.phase='finished'
             if self.guard:self.guard.close()
 

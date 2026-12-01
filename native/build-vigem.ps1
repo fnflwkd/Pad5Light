@@ -2,10 +2,11 @@ param([string]$ZigExe = '', [string]$PythonExe = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (!$ZigExe) { $ZigExe = Join-Path $root 'work/native_toolchain/zig-windows-x86_64-0.13.0/zig.exe' }
-if (!$PythonExe) { $PythonExe = Join-Path $root 'work/ui8_review_20261115/venv/Scripts/python.exe' }
+if (!$PythonExe) { $PythonExe = Join-Path $root '.venv/Scripts/python.exe' }
 if (!(Test-Path -LiteralPath $ZigExe)) { throw 'Zig 0.13.0 build tool required. See native/vigem-client/BUILD.txt. No driver installation is needed.' }
 $version = & $ZigExe version
 if ($version -ne '0.13.0') { throw 'Expected pinned Zig 0.13.0 compiler' }
+if (!(Test-Path -LiteralPath $PythonExe)) { throw 'Python environment required. Create .venv or pass -PythonExe explicitly.' }
 Push-Location $root
 try {
     $buildDir = Join-Path $root 'work/native_toolchain'

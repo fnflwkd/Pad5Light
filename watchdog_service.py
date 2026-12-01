@@ -54,7 +54,7 @@ def control(action):
     if action not in ('start','stop','manual'):raise ValueError('지원하지 않는 Watchdog 명령')
     script = "$ErrorActionPreference='Stop'; try { $s=Get-Service -Name '" + SERVICE + "'; "
     if action=='manual':
-        script += "Set-Service -InputObject $s -StartupType Manual; "
+        script += "if ($s.StartType -eq 'Manual') { exit 10 }; if ($s.StartType -ne 'Automatic') { throw 'Service startup type changed' }; Set-Service -InputObject $s -StartupType Manual; "
     else:
         target,source,command={'start':('Running','Stopped','Start-Service'),'stop':('Stopped','Running','Stop-Service')}[action]
         script += f"if ($s.Status -eq '{target}') {{ exit 10 }}; if ($s.Status -ne '{source}') {{ throw 'Service is transitioning' }}; {command} -InputObject $s; $s.WaitForStatus('{target}',[TimeSpan]::FromSeconds(15)); "

@@ -41,6 +41,11 @@ class CommonRemap:
             if len(raw)!=64:raise RuntimeError('잘린 설정 응답 · 저장 중단')
             return bytes(raw[4:12])
         return self.packet(0x0d,bytes([index,fid]),bytes([index,fid]))[6:14]
+    def effect(self,index,trigger,state):
+        if index is None:
+            raw=self.packet(0x12,bytes([trigger,state]),bytes([trigger,state]))
+            return raw[17:19]+raw[6:17]
+        return self.packet(0x15,bytes([index,trigger,state]),bytes([index,trigger,state]))[7:20]
     def body(self,index,progress=None):
         fields={};total=len(FIELDS)+10
         for number,fid in enumerate(FIELDS):
@@ -50,13 +55,7 @@ class CommonRemap:
         effects={}
         for trigger in range(2):
             for state in range(5):
-                if index is None:
-                    r=self.packet(0x12,bytes([trigger,state]),bytes([trigger,state]))
-                    value=r[17:19]+r[6:17]
-                else:
-                    r=self.packet(0x15,bytes([index,trigger,state]),bytes([index,trigger,state]))
-                    value=r[7:20]
-                effects[f'{trigger}:{state}']=value.hex()
+                effects[f'{trigger}:{state}']=self.effect(index,trigger,state).hex()
                 if progress is not None:progress(len(FIELDS)+len(effects),total)
         return dict(fields=fields,effects=effects)
     def activate(self,index):

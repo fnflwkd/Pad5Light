@@ -63,6 +63,7 @@ class WorkerGapTests(unittest.TestCase):
                 if w.thread:w.thread.join(2)
         self.assertFalse(w.turbo.latched);self.assertEqual(b.states[-1],NEUTRAL)
         self.assertIn('입력이 끊겨',w.run_error);session.close.assert_called_once()
+        self.assertTrue(w.input_lost)
 
 class StartupRollbackTests(unittest.TestCase):
     def test_cancel_during_remap_setup_restores_without_creating_target(self):

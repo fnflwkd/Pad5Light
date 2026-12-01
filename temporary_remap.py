@@ -6,6 +6,7 @@ from driver_state import atomic_json
 from remapping import Snapshot,device_operation,PreflightChanged
 from remap_diagnostics import timed
 _owners={}
+_interrupted=set()
 def folder():return Path(os.environ['LOCALAPPDATA'])/'DS5Light'/'temporary-remap'
 def path_for(path):return folder()/(hashlib.sha256(bytes(path)).hexdigest()+'.json')
 def pending(path=None):
@@ -28,7 +29,9 @@ def acquire(path):
         lease=Session(path,None,folder());lease.acquire();_owners[path]=lease
 
 def release(path):
-    lease=_owners.pop(bytes(path),None)
+    path=bytes(path)
+    _interrupted.discard(path)
+    lease=_owners.pop(path,None)
     if lease:lease.release()
 
 def load(path):
@@ -42,7 +45,10 @@ def apply_recorded(path,record,operation):
     """Persist intent before writes; undo intent only for a proven no-write abort."""
     file=path_for(path)
     previous=load(path) if file.exists() else None
-    atomic_json(file,record)
+    try:atomic_json(file,record)
+    except Exception:
+        if previous is None and not file.exists():release(path)
+        raise
     try:return operation()
     except PreflightChanged:
         if previous is not None:atomic_json(file,previous)
@@ -78,6 +84,9 @@ def temporary(c,path,original,rows,mask,backup,ps_enabled=None,*,allow_edited=Fa
                 if old is not None:atomic_json(file,old)
                 else:file.unlink();release(path)
             except Exception as recovery:
+                # Keep the lock for shutdown; mark this session eligible for
+                # verified restoration on a subsequent in-process read as well.
+                _interrupted.add(bytes(path))
                 raise RuntimeError(str(error)+' · 자동 되돌리기 미완료, 복구 기록 보존: '+str(recovery)) from error
             raise RuntimeError(str(error)+' · 이번 임시 변경을 적용 직전 상태로 되돌렸습니다.') from error
     return apply_recorded(path,record,operation)
@@ -167,7 +176,7 @@ def recover_previous(paths,valid=None):
     """Bounded startup/explicit-read recovery; absent and owned devices skipped."""
     errors=[]
     for path in dict.fromkeys(paths):
-        if path in _owners or not path_for(path).exists():continue
+        if not previous_pending(path):continue
         try:
             ensure_xbox_restored(path)
             def recover_current(c):
@@ -192,7 +201,24 @@ def recover_previous(paths,valid=None):
 
 
 def previous_pending(path=None):
-    if path is not None:return bytes(path) not in _owners and path_for(path).exists()
+    if path is not None:
+        path=bytes(path)
+        return (path not in _owners or path in _interrupted) and path_for(path).exists()
     if not folder().exists():return False
-    owned={path_for(p) for p in _owners}
+    owned={path_for(p) for p in _owners if p not in _interrupted}
     return any(p not in owned for p in folder().glob('*.json'))
+
+def owned_temporary_base(path,client):
+    """Read the pre-remap snapshot only for this session's verified RAM edit."""
+    path=bytes(path)
+    if path not in _owners or path in _interrupted or not path_for(path).exists():
+        return None
+    record=load(path)
+    if record.get('phase','temporary')!='temporary':
+        return None
+    original,expected=unpack(record['original']),unpack(record['expected'])
+    current=client.read()
+    from xbox_remap_session import identity
+    if same(current,expected) and identity(original.profile)==identity(current.profile):
+        return original
+    return None

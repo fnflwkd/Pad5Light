@@ -1,5 +1,6 @@
 """Scrollable layouts for small work areas; Windows scales the entire UI uniformly."""
 import ctypes
+from ctypes import wintypes as w
 import tkinter as tk
 from tkinter import ttk
 
@@ -16,17 +17,22 @@ def enable_dpi_scaling():
         pass
 
 
+# Keep the structure identity stable: ctypes caches POINTER types by their
+# target class. A class declared per query would remain retained indefinitely.
+class _MonitorInfo(ctypes.Structure):
+    _fields_=[('size',w.DWORD),('monitor',w.RECT),('work',w.RECT),('flags',w.DWORD)]
+
+_MonitorInfoPointer=ctypes.POINTER(_MonitorInfo)
+
+
 def work_area(window):
     try:
-        from ctypes import wintypes as w
-        class MonitorInfo(ctypes.Structure):
-            _fields_=[('size',w.DWORD),('monitor',w.RECT),('work',w.RECT),('flags',w.DWORD)]
         user=ctypes.windll.user32
         user.MonitorFromWindow.argtypes=[w.HWND,w.DWORD];user.MonitorFromWindow.restype=w.HANDLE
-        user.GetMonitorInfoW.argtypes=[w.HANDLE,ctypes.POINTER(MonitorInfo)];user.GetMonitorInfoW.restype=w.BOOL
+        user.GetMonitorInfoW.argtypes=[w.HANDLE,_MonitorInfoPointer];user.GetMonitorInfoW.restype=w.BOOL
         hwnd=int(window.wm_frame(),0)
         monitor=user.MonitorFromWindow(hwnd,2)
-        info=MonitorInfo();info.size=ctypes.sizeof(info)
+        info=_MonitorInfo();info.size=ctypes.sizeof(info)
         if monitor and user.GetMonitorInfoW(monitor,ctypes.byref(info)):
             rect=info.work
             return rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top

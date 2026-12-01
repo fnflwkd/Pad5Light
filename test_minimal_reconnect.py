@@ -14,6 +14,7 @@ class RecoveryTests(unittest.TestCase):
   with patch('remap_state.has_pending_edits',return_value=False),patch('xbox_remap_session.pending',return_value=False),patch('temporary_remap.previous_pending',return_value=False),patch('hidhide.pending',return_value=False):recovery.tick(app,now)
  def test_long_wait_stops_audio_once_then_recovers(self):
   app=self.app();app.engine=NS(thread=Mock());app.engine.thread.is_alive.return_value=True
+  app.disconnected_paths={b'a'}
   for now in (4200,4216,8000):self.tick(app,now)
   app.stop.assert_called_once();app.studio_window.discover.assert_not_called()
   app.engine=None;self.tick(app,8020);app.studio_window.discover.assert_called_once()
@@ -28,9 +29,11 @@ class RecoveryTests(unittest.TestCase):
   self.tick(app,4200);app.studio_window.read.assert_called_once();app.studio_window.discover.assert_not_called()
  def test_stop_exception_is_retryable(self):
   app=self.app();app.engine=NS(thread=Mock());app.engine.thread.is_alive.return_value=True;app.stop.side_effect=[OSError('busy'),None]
+  app.disconnected_paths={b'a'}
   self.tick(app,4200);self.tick(app,4201);self.assertEqual(app.stop.call_count,2)
  def test_write_in_progress_not_interrupted(self):
   app=self.app();app.engine=NS(thread=Mock());app.remap_panel.busy=True
+  app.disconnected_paths={b'a'}
   self.tick(app,4200);app.stop.assert_not_called()
 
 class ProfileTests(unittest.TestCase):

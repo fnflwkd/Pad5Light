@@ -51,3 +51,5 @@ EN.update({
     '연결이 없는 장치의 리맵 복구 기록 보존 · 재연결 후 설정 읽기로 복구하세요.': 'Disconnected device remap recovery preserved. Reconnect and use Read device to recover.',
     '정리가 끝나면 자동으로 닫힙니다. 연결이 끊긴 장치의 복구 기록은 다음 연결까지 보존합니다.': 'The app closes after cleanup. Recovery records for disconnected devices are kept until reconnection.'
 })
+
+EN.update({'정리 미확인':'Cleanup unconfirmed','정지 중':'Stopping','번 프리셋 삭제됨':' preset deleted'})

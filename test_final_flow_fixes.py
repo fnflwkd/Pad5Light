@@ -66,7 +66,8 @@ class ReviewRegressionTests(unittest.TestCase):
         with patch('shutdown_cleanup.atomic_json',side_effect=OSError('full')):self.assertFalse(record_failure('error'))
     def test_capture_dialog_reports_log_failure(self):
         c=CaptureCleanup();c.busy=True;c.jobs.put(RuntimeError('capture'))
-        with patch('shutdown_cleanup.record_failure',return_value=False),patch('shutdown_cleanup.messagebox.askretrycancel',return_value=False) as ask:self.assertTrue(c.finish(None))
+        with patch('shutdown_cleanup.record_failure',return_value=False),patch('shutdown_cleanup.messagebox.askretrycancel',return_value=False) as ask:self.assertFalse(c.finish(None))
+        self.assertTrue(c.cancelled)
         self.assertIn('기록 저장 실패',ask.call_args.args[1])
 
     def test_update_network_failure_not_mislabelled_as_off_failure(self):

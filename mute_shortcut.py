@@ -69,7 +69,9 @@ def read_latest(device):
     return raw
 
 class ShortcutMonitor:
-    def __init__(self):self.stop_event=threading.Event();self.thread=None;self.status='OFF';self.selection=None;self.injector=None
+    def __init__(self):self.stop_event=threading.Event();self.thread=None;self.status='OFF';self.selection=None;self.injector=None;self.pending_device=None
+    @property
+    def device_cleanup_pending(self):return self.pending_device is not None
     def stop(self):
         self.stop_event.set()
         if self.thread:self.thread.join(timeout=1)
@@ -78,15 +80,28 @@ class ShortcutMonitor:
         # Never race the worker's key injection/cleanup. Recovery can retry
         # release once the owner has exited, without another UI-thread join.
         if self.thread and self.thread.is_alive():self.status='Stopping';return False
-        if self.injector and self.injector.held:
-            try:self.injector.cleanup()
-            except Exception as exc:self.status='Key release failed: '+str(exc);return False
-            if self.injector.held:self.status='Key release failed; check keyboard state';return False
+        errors=self.release_inputs()
+        if errors:self.status=' · '.join(errors);return False
         self.status='OFF';return True
+    def release_inputs(self,attempts=1):
+        # Worker finally or post-join retry only. One failed owner must not
+        # skip the other; retain the exact HID handle until close succeeds.
+        errors=[]
+        if self.injector and self.injector.held:
+            try:
+                for _ in range(attempts):
+                    if self.injector.cleanup():break
+                if self.injector.held:errors.append('Key release failed; check keyboard state')
+            except Exception as exc:errors.append('Key release failed: '+str(exc))
+        if self.pending_device is not None:
+            try:self.pending_device.close()
+            except Exception as exc:errors.append('Input close failed: '+str(exc))
+            else:self.pending_device=None
+        return errors
     def start(self,path,keys):
         parsed=parse_keys(keys)
         if self.selection==(path,tuple(parsed)) and self.thread and self.thread.is_alive() and not self.stop_event.is_set():return
-        self.stop()
+        if self.stop() is False:return
         if self.thread and self.thread.is_alive():return
         if self.injector and self.injector.held:return
         self.selection=(path,tuple(parsed))
@@ -128,8 +143,6 @@ class ShortcutMonitor:
                     if injector.held:raise RuntimeError('Key release failed')
         except Exception as exc:self.status=str(exc)
         finally:
-            if injector:
-                for _ in range(2):
-                    if injector.cleanup():break
-                if injector.held:self.status='Key release failed; check keyboard state'
-            if d:d.close()
+            if d is not None:self.pending_device=d
+            errors=self.release_inputs(attempts=2)
+            if errors:self.status=' · '.join([self.status]+errors)

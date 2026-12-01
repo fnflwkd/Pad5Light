@@ -28,17 +28,16 @@ class AutomaticTests(unittest.TestCase):
         self.run_tick(a,True)
         a.remap_panel.revert.assert_not_called();a.studio_window.read.assert_not_called()
         self.assertTrue(a.device_read_retry_pending)
-    def test_failed_xbox_releases_temporary_only_after_owner_stopped(self):
+    def test_startup_failure_without_disconnect_keeps_draft_and_temporary(self):
         a=self.app();a.xbox.worker.path=b'a'
-        with patch('temporary_remap.release') as release:
-            a.remap_panel.busy=True;self.run_tick(a);release.assert_not_called()
-            a.remap_panel.busy=False;a.recovery_retry_at=0;self.run_tick(a,True)
-            release.assert_called_once_with(b'a')
-        a.remap_panel.revert.assert_called_once();a.studio_window.discover.assert_called_once()
-    def test_native_disconnect_ends_temporary_without_failed_xbox(self):
+        self.run_tick(a,True)
+        a.remap_panel.revert.assert_not_called();a.studio_window.discover.assert_not_called()
+    def test_native_disconnect_waits_for_old_device_job_then_recovers_same_target(self):
         a=self.app();a.xbox.worker.run_error=None;a.disconnected_paths={b'a'}
-        with patch('temporary_remap.release') as release:self.run_tick(a);release.assert_called_once_with(b'a')
-        a.studio_window.discover.assert_called_once()
+        a.remap_panel.busy=True;self.run_tick(a,True);a.studio_window.discover.assert_not_called()
+        a.remap_panel.busy=False;self.run_tick(a,True)
+        a.remap_panel.revert.assert_called_once()
+        a.studio_window.discover.assert_called_once_with(preferred_path=b'a')
     def test_healthy_temporary_owner_not_released(self):
         a=self.app();a.xbox.worker.run_error=None
         with patch('temporary_remap.release') as release:self.run_tick(a);release.assert_not_called()
@@ -182,11 +181,21 @@ class PreviewUITests(unittest.TestCase):
         p=self.panel;self.app.remap_panel=p
         p.device_preview.thread=Mock(is_alive=lambda:False)
         p.device_preview.error='disconnected';p.device_preview.path=p.path
+        p.device_preview.input_lost=True
         p.device_preview.state=(0,'disconnected')
         self.app.studio_window.invalidate=Mock()
         with patch.object(p.frame,'winfo_viewable',return_value=True):p.update_preview()
         self.assertIsNone(p.snapshot);self.assertTrue(self.app.device_read_retry_pending)
         self.app.studio_window.invalidate.assert_called_once()
+    def test_invalid_preview_report_does_not_revoke_snapshot(self):
+        p=self.panel;self.app.remap_panel=p;snapshot=p.snapshot
+        p.device_preview.thread=Mock(is_alive=lambda:False)
+        p.device_preview.error='invalid report';p.device_preview.path=p.path
+        p.device_preview.state=(0,'invalid report')
+        self.app.studio_window.invalidate=Mock()
+        with patch.object(p.frame,'winfo_viewable',return_value=True):p.update_preview()
+        self.assertIs(p.snapshot,snapshot)
+        self.app.studio_window.invalidate.assert_not_called()
     def test_recovery_gate_disables_read_and_apply_but_not_recovery_request(self):
         p=self.panel;self.app.recovery_active=True
         p.update_availability(force=True)

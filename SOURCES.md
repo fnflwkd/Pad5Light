@@ -5,7 +5,7 @@
 - **Process capture:** C# implementation using Microsoft's application-loopback API; [official documentation/sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
 - **PyAudioWPatch 0.2.12.8:** Exact source and wheel provenance is recorded in `licenses/PyAudioWPatch-0.2.12.8/PROVENANCE.json`; Apache text and original PyAudio/PortAudio notices are retained.
 - **Dependencies:** See `requirements*.txt` and the built release's `THIRD_PARTY/manifest.json`. Third-party components retain their own terms.
-- **Icon:** AI-edited version of a user-provided image. Original source and redistribution permission are unverified. Excluded from the app's own license.
+- **Pad5Light artwork:** User-supplied AI-generated banner (2026-12-02), with user-requested gamepad icon adaptation. See `assets/pad5/NOTICE.md`. Legacy app icon with unverified provenance is excluded from the Pad5Light package and corresponding source archive. Artwork is not relicensed by the application license.
 - Separate StudioProxy evaluation code, research source archives, videos, conversations and unrelated device backups are excluded from this repository.
 - **Localization (0.9.0):** UI-only English strings and an independent language preference. Audio DSP, channel mixing, capture and preset schema are unchanged from 0.8.7. English license translation does not replace the controlling Korean original.
 
@@ -100,3 +100,8 @@ UI8 common profile save protocol reviewed against https://github.com/artzox/DS5D
 - Uses existing Studio 1.42.0 logical chord bits 23/24. Bits 19–22 remain unsupported/preserved; legacy bit 17 and existing output IDs are unchanged.
 - Local protocol reference: workspace `research/review-20261031/src_input_buttons.h` and `src_macro.cpp` (`pad_half_from_touch`, `apply_pad_half`, `best_chord`). Host implementation uses first-contact X, strict X < 800 / X > 1118, retains the chosen half until click release, and prefers a configured half over the generic click. No firmware changes.
 - Software/mock verification is separate from physical device verification.
+
+
+### 2026-12-01 standalone QA134 performance correction
+
+The local bridge copy `vendor/ds5audio_original.py` now accelerates only complete-frame front-channel byte extraction. Its original MIT notice remains in `vendor/LICENSE-Studio.txt`. The exact pre-change upstream-derived file is preserved in `tests/fixtures/ds5audio_before_qa134.py` (SHA256 `b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390`). This is a local QA modification, not a new upstream or official release. See `docs/qa-134-final-dsp.md` for scope, source commit, fallback behavior and independent original-code comparison.

@@ -42,6 +42,8 @@ class ReconnectTests(unittest.TestCase):
         g=self.guard()
         with patch('runtime_guard.devices',return_value=[{'path':b'b','container_id':'OTHER'}]):
             with self.assertRaises(RuntimeError):g.wait_for_return(lambda:None)
+        self.assertEqual(g.connection,'absent')
+        self.assertFalse(g.allow_output())
     def test_wait_stops_when_selected_process_exits(self):
         g=self.guard();g.pid=42;g.process=('original',1)
         with patch('runtime_guard.process_identity',return_value=None):

@@ -50,12 +50,51 @@ class JobTests(unittest.TestCase):
         def work():w.stop_event.set();return 42
         with self.assertRaises(RuntimeError):w.settings_jobs.submit(w,work)
         fixtures.until(lambda:not w.alive);self.assertEqual(b.states[-1],NEUTRAL)
+        self.assertIsNone(w.run_error);self.assertFalse(w.input_lost)
+    def test_other_pico_journal_does_not_interrupt_live_apply(self):
+        session=Mock(reason='');session.begin.return_value=None
+        w,_,_=self.start_worker(session)
+        with patch('xbox_remap_session.pending',side_effect=lambda path=None:path!=b'fake') as pending:
+            self.assertEqual(w.settings_jobs.submit(w,lambda:42),42)
+        pending.assert_called_once_with(b'fake')
+        self.assertTrue(w.alive)
     def test_idle_dispatch_and_pending_cancel(self):
         w=XboxInput();fn=Mock(return_value=4);self.assertEqual(run(NS(xbox=NS(worker=w)),fn),4)
         with self.assertRaises(RuntimeError):w.settings_jobs.submit(w,fn)
         from xbox_settings_job import Job
         job=Job(fn);w.settings_jobs.queue.put(job);w.settings_jobs.cancel()
         self.assertTrue(job.done.is_set());self.assertIsNotNone(job.error)
+    def test_stop_drains_a_setting_submitted_at_the_same_time(self):
+        jobs=DeviceJobs();event=threading.Event()
+        worker=NS(alive=True,phase='running',stop_event=event)
+        entering=threading.Event();resume=threading.Event();finished=threading.Event()
+        fn=Mock();errors=queue.Queue();original_put=jobs.queue.put
+        def put(job):
+            entering.set()
+            if not resume.wait(2):raise AssertionError('enqueuing did not resume')
+            original_put(job)
+        def submit():
+            try:jobs.submit(worker,fn)
+            except Exception as exc:errors.put(exc)
+        def cancel():
+            event.set();jobs.cancel();finished.set()
+        with patch.object(jobs.queue,'put',side_effect=put):
+            submitting=threading.Thread(target=submit,daemon=True);submitting.start()
+            self.assertTrue(entering.wait(2))
+            stopping=threading.Thread(target=cancel,daemon=True);stopping.start()
+            try:
+                self.assertTrue(event.wait(2))
+                self.assertFalse(finished.wait(.05))
+            finally:resume.set()
+            submitting.join(2);stopping.join(2)
+        self.assertFalse(submitting.is_alive());self.assertFalse(stopping.is_alive())
+        self.assertIn('취소',str(errors.get_nowait()));self.assertIsNone(jobs.take())
+        fn.assert_not_called()
+    def test_previous_session_cannot_enqueue_after_restart(self):
+        jobs=DeviceJobs();previous=threading.Event();previous.set()
+        worker=NS(alive=True,phase='running',stop_event=threading.Event())
+        with self.assertRaises(RuntimeError):jobs.submit(worker,Mock(),event=previous)
+        self.assertIsNone(jobs.take())
     def test_active_owner_allows_settings_with_lease(self):
         from task_exclusion import source_settings_blocked
         w,d,b=self.start_worker();w.source_plan=NS(process=lambda state,*args:state,reset=lambda:None);w.source_active=True
@@ -110,6 +149,15 @@ class UIControls(unittest.TestCase):
         self.assertEqual(p.button_caption(5)[1],'✕ + Q')
 
 class AutoCloseTests(unittest.TestCase):
+    def test_clean_stop_refreshes_slot_once_when_settings_are_idle(self):
+        u=fixtures.StandaloneDriverTests.make_ui(self)
+        refresh=Mock(side_effect=[False,True])
+        u.app.studio_window=NS(device=NS(current=lambda:0),paths=[b'fake'],refresh_slot_match_after_xbox=refresh)
+        u.worker.path=b'fake';u.slot_match_xbox_path=b'fake'
+        for _ in range(3):u.tick()
+        self.assertEqual([call.args for call in refresh.call_args_list],[(b'fake',),(b'fake',)])
+        self.assertIsNone(u.slot_match_xbox_path)
+
     def test_closes_once_after_success_not_when_reopened(self):
         u=fixtures.StandaloneDriverTests.make_ui(self);u.close_on_running=True
         u.app.studio_window=NS(device=NS(current=lambda:0),paths=[b'fake'],busy=False)

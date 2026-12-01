@@ -1,6 +1,6 @@
 import re,threading,unittest
 from unittest.mock import Mock,patch
-from xbox_input import fresh_input
+from xbox_input import InputLost,fresh_input
 from test_xbox import packet
 import test_device_settings as fixtures
 import test_task_progress as ui_fixtures
@@ -37,8 +37,10 @@ class QueueTests(unittest.TestCase):
         def read(*args):cancel.set();return packet()
         device.read.side_effect=read
         self.assertIsNone(fresh_input(device,cancel));self.assertEqual(device.set_nonblocking.call_args.args,(0,))
-    def test_empty_input_still_fails_format_check(self):
+    def test_empty_input_reports_disconnect_and_malformed_report_is_rejected(self):
         device=Mock();device.read.return_value=[]
+        with self.assertRaises(InputLost):fresh_input(device,threading.Event())
+        device.read.return_value=[1]
         with self.assertRaises(ValueError):fresh_input(device,threading.Event())
 
 class SaveTests(unittest.TestCase):

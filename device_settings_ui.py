@@ -203,7 +203,9 @@ class DeviceSettingsWindow:
             self.panel.show_profile(result['profile']);self.data=dict(result,path=self.selected())
             values=result['values'];self.rate.current(values['polling']) if 'polling' in values else self.rate.set('')
             self.idle_value.set(values.get('idle_minutes',5));self.minutes.set(str(values.get('idle_minutes','')));self.never.set(bool(values.get('never_disconnect',0)))
-            self.caption.configure(text=f"현재 프로필: {result['profile']['name'] or '이름 미확인'} · Studio {result['firmware']}")
+            profile=result['profile']
+            caption=self.panel.profile_caption(profile)
+            self.caption.configure(text=caption+' · Studio '+result['firmware'])
             self.log('현재 설정 '+json.dumps(values,ensure_ascii=False))
             if result['errors']:self.log('조회 실패: '+str(result['errors']))
             if self.kind=='apply':

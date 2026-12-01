@@ -15,7 +15,7 @@ def packet(large,small):
 class Rumble:
     def __init__(self):
         self.lock=threading.Lock();self.pending=deque();self.enabled=True;self.overflow=False
-        self.last=(0,0);self.sent_at=0.;self.wrote=False;self.latest=(0,0);self.closed=False
+        self.last=(0,0);self.sent_at=0.;self.needs_stop=False;self.latest=(0,0);self.closed=False
     def receive(self,large,small):
         # Native callback: bounded memory only, never HID/Tk/audio work.
         with self.lock:
@@ -33,8 +33,9 @@ class Rumble:
             self.enabled=enabled
     def send(self,device,value,now):
         data=packet(*value)
-        self.wrote=True  # A short/failed write has an uncertain physical outcome.
+        self.needs_stop=True  # A short/failed write has an uncertain physical outcome.
         if device.write(data)!=len(data):raise OSError('게임 진동 USB 전송 실패')
+        self.needs_stop=bool(value[0] or value[1])
         self.last=value;self.sent_at=now
     def pump(self,device,now,paused=False):
         self.set_enabled(not paused)
@@ -52,7 +53,7 @@ class Rumble:
     def close(self,device):
         with self.lock:self.closed=True
         self.set_enabled(False)
-        if self.wrote:self.send(device,(0,0),0.)
+        if self.needs_stop:self.send(device,(0,0),0.)
 
 def confirm_studio(device):
     import re

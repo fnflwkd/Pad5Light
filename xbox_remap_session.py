@@ -90,12 +90,14 @@ def recover(path,*,preserve_current=False,valid=lambda:True):
         if session:session.release()
         device.close()
 
-def recover_all(*,connected_only=False,preserve_current=False):
+def recover_all(*,connected_only=False,preserve_current=False,connected_paths=None):
     if not folder().exists():return
     errors=[];deferred=[]
     if connected_only:
-        from studio_slots import devices
-        available={d['path'] for d in devices()}
+        if connected_paths is None:
+            from studio_slots import devices
+            connected_paths=[d['path'] for d in devices()]
+        available=set(connected_paths)
 
     for file in sorted(folder().glob('*.json')):
         try:

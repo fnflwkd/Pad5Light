@@ -210,6 +210,9 @@ def _run_device(path,index=None,action=None,value=None,valid=None,expected_profi
             values['profile']=after
             return values,errors
         if action=='read_profile':return client.profile()
+        if action=='match_slot':
+            from studio_slot_match import matching_slot
+            return matching_slot(CheckedDevice(),valid or (lambda:True),path=path)
         if action=='read_firmware':return client.firmware()
         if action=='read_battery':return client.battery()
         if action in ('read_gain','set_gain'):return client.control(0x01,value if action=='set_gain' else None)

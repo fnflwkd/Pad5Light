@@ -4,3 +4,4 @@
 *.ps1 text eol=lf
 *.txt text eol=lf
 *.md text eol=lf
+tests/fixtures/ds5audio_before_qa134.py -text

@@ -15,7 +15,7 @@ class RuntimeGuard:
         self.process=process_identity(pid) if pid else None
         if pid and self.process is None:raise RuntimeError('Process identity unavailable')
         if expected_process is not None and self.process!=expected_process:raise RuntimeError('Selected process changed before capture startup')
-        self.identity=None;self.output=None;self.input=None
+        self.identity=None;self.output=None;self.input=None;self.expected_input=None
         self.ah=None;self.last_ah=None;self.profile=None;self.connection='unknown'
         self.error=None;self.revision=0;self.monitor=None;self.closed=threading.Event()
         self.reconnect_waiting=threading.Event()
@@ -32,7 +32,12 @@ class RuntimeGuard:
             selected=matches[0] if len(matches)==1 else {'path':self.preferred}
         row=resolve_hid(rows,selected)
         if row is None:
-            self.connection='absent' if not rows else 'unknown';self.observed_at=time.monotonic()
+            # A different connected Pico does not make the selected one present.
+            # Keep identity conflicts and ambiguous matches unconfirmed.
+            absent=not rows or (self.identity is not None and not any(
+                r.get('path')==selected.get('path') or resolve_hid([r],selected) is not None for r in rows))
+            with self.lock:
+                self.connection='absent' if absent else 'unknown';self.observed_at=time.monotonic()
             if not rows and self.output is not None:
                 raise DeviceTemporarilyAbsent('Selected Studio device temporarily absent')
             raise RuntimeError('Selected Studio device absent or ambiguous; refresh selection')
@@ -63,7 +68,8 @@ class RuntimeGuard:
         observed_at=time.monotonic()
         row=self.resolve()
         if self.pid and process_identity(self.pid)!=self.process:
-            self.stop.set();raise RuntimeError('Selected process exited or identity changed')
+            self.error='Selected process exited or identity changed'
+            self.stop.set();raise RuntimeError(self.error)
         try:
             result=run_device(row['path'],action='read_snapshot',valid=lambda:not self.stop.is_set() and not self.closed.is_set())
         except SnapshotChanged as exc:
@@ -94,6 +100,7 @@ class RuntimeGuard:
                     r.get('maxOutputChannels',0)>=4 and r.get('container_id')==self.identity['container_id'] for r in rows):
                 raise DeviceTemporarilyAbsent('Selected audio endpoint temporarily absent')
             raise RuntimeError('HID/audio physical identity unconfirmed or ambiguous')
+        self._check_feedback(self.input,row)
         if self.ah==0:raise RuntimeError('RAM AH OFF; enable on device and start again')
         self.output=row;self.check()
         if self.monitor is None:
@@ -102,13 +109,30 @@ class RuntimeGuard:
             except Exception:
                 self.monitor=None;raise
         return row
+    @staticmethod
+    def _input_key(row,channels,rate):
+        return (row.get('endpoint_id'),row.get('name'),channels,rate,row.get('channel_mask'))
+    @staticmethod
+    def _check_feedback(input_key,output):
+        if input_key and output and input_key[0] and input_key[0]==output.get('endpoint_id'):
+            raise RuntimeError('Capture endpoint is also the Studio output; feedback capture forbidden')
+    def expect_input(self,row):
+        """Pin the explicitly named source before the worker re-enumerates indices."""
+        self.check()
+        key=self._input_key(row,int(row['maxInputChannels']),int(row['defaultSampleRate']))
+        if self.expected_input is not None and key!=self.expected_input:
+            raise RuntimeError('Explicit capture selection changed; select and start again')
+        self.expected_input=key
     def before_input(self,row,channels,rate):
         self.check()
         if self.pid:
             if process_identity(self.pid)!=self.process:raise RuntimeError('Process identity changed')
             return
-        key=(row.get('endpoint_id'),row.get('name'),channels,rate,row.get('channel_mask'))
+        key=self._input_key(row,channels,rate)
+        if self.expected_input is not None and key!=self.expected_input:
+            raise RuntimeError('Explicit capture endpoint or format changed before open; select and start again')
         if self.input is not None and key!=self.input:raise RuntimeError('Capture endpoint or format changed; select and start again')
+        self._check_feedback(key,self.output)
         if channels==8 and (not row.get('endpoint_id') or row.get('mix_channels')!=8 or row.get('channel_mask')!=0x63f):
             raise RuntimeError('7.1 layout unconfirmed/unsupported; select a verified 0x63f endpoint')
         self.input=key

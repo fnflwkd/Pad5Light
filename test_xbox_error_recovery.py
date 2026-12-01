@@ -88,7 +88,7 @@ class RecoveryTests(unittest.TestCase):
         def fail():xb._PENDING.add(b);raise RuntimeError('stop failed')
         b.close=fail
         try:
-            with patch('watchdog_service.ensure_running'),patch('hid.device',return_value=d),patch('studio_slots.devices',return_value=[{'path':b'fake'}]),patch('xbox_remap_session.Session',return_value=Mock(begin=Mock(return_value=None),reason='unsupported test fixture')),patch('xbox_input.confirm_studio'),patch('hidhide.prepare_access'),patch('hidhide.Session',return_value=hide),patch('watchdog_service.control',return_value=service),patch('hidhide.recover') as access:
+            with patch('watchdog_service.ensure_running'),patch('hid.device',return_value=d),patch('studio_slots.devices',return_value=[{'path':b'fake'}]),patch('xbox_remap_session.Session',return_value=Mock(begin=Mock(return_value=None),reason='unsupported test fixture')),patch('xbox_input.confirm_studio'),patch('hidhide.preflight'),patch('hidhide.prepare_access'),patch('hidhide.Session',return_value=hide),patch('watchdog_service.control',return_value=service),patch('hidhide.recover') as access:
                 w.start(b'fake',backend_factory=lambda:b);fixtures.until(lambda:w.updates>0)
                 w.stop();fixtures.until(lambda:not w.alive)
                 hide.close.assert_not_called();access.assert_not_called();service.close.assert_not_called()

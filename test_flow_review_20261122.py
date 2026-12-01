@@ -3,7 +3,7 @@ import threading
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import Mock,patch
-from connection_recovery import wait_for_device
+from connection_recovery import RecoveryResult,wait_for_device
 import test_keyboard_recovery as recovery_fixture
 import test_studio_ui as studio_fixture
 import test_reset_protocol as protocol_fixture
@@ -17,7 +17,7 @@ class RecoveryTests(unittest.TestCase):
     def test_shortcut_owner_must_finish_before_restore(self):
         import connection_recovery as recovery
         a=self.make();a.shortcut=NS(stop=Mock(),finish_stop=Mock(return_value=False))
-        with patch('task_exclusion.device_work_active',return_value=False),patch.object(recovery,'reset_device',return_value=b'a') as reset,patch.object(recovery.threading,'Thread',side_effect=self.inline):
+        with patch('task_exclusion.device_work_active',return_value=False),patch.object(recovery,'reset_device',return_value=RecoveryResult(b'a',True)) as reset,patch.object(recovery.threading,'Thread',side_effect=self.inline):
             recovery.request(a);reset.assert_not_called();a.shortcut.stop.assert_called_once()
             a.shortcut.finish_stop.return_value=True;self.callbacks.pop(0)();self.callbacks.pop(0)()
             reset.assert_called_once()
@@ -25,7 +25,7 @@ class RecoveryTests(unittest.TestCase):
     def test_final_refresh_clears_only_verified_target_errors(self):
         import connection_recovery as recovery
         a=self.make();a.xbox.worker.path=b'a';a.xbox.worker.run_error='old read error';a.xbox.worker.clear_cleanup_kinds=Mock()
-        with patch('task_exclusion.device_work_active',return_value=False),patch.object(recovery,'reset_device',return_value=b'a'),patch.object(recovery.threading,'Thread',side_effect=self.inline):
+        with patch('task_exclusion.device_work_active',return_value=False),patch.object(recovery,'reset_device',return_value=RecoveryResult(b'a',True)),patch.object(recovery.threading,'Thread',side_effect=self.inline):
             recovery.request(a);self.callbacks.pop(0)()
         self.assertIsNone(a.xbox.worker.run_error);a.xbox.worker.clear_cleanup_kinds.assert_called_once()
         a.studio_window.discover.assert_called_once_with(restore=False,preferred_path=b'a')
@@ -38,7 +38,10 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'취소'):wait_for_device(b'a',lambda:False)
             io.assert_not_called()
     def test_reconnect_timeout_is_bounded_and_not_success(self):
-        with patch('remapping.device_operation',side_effect=OSError('absent')),patch('connection_recovery.time.monotonic',side_effect=[0,11]):
+        with patch('remapping.device_operation',side_effect=OSError('absent')),patch('connection_recovery.time.monotonic',side_effect=[0,0,11]):
+            with self.assertRaisesRegex(RuntimeError,'시간 초과'):wait_for_device(b'a',lambda:True)
+    def test_usb_confirmation_returned_after_deadline_is_not_success(self):
+        with patch('remapping.device_operation',return_value=object()),patch('connection_recovery.time.monotonic',side_effect=[0,0,11]):
             with self.assertRaisesRegex(RuntimeError,'시간 초과'):wait_for_device(b'a',lambda:True)
     def test_callback_failure_does_not_unlock_live_restore_or_start_another(self):
         import connection_recovery as recovery
@@ -74,7 +77,7 @@ class USBProtocolTests(unittest.TestCase):
             return result
         d.send_feature_report=send
         with self.patches(c),patch.object(c,'reconnect_usb',side_effect=OSError('delivered')) as reconnect,patch('connection_recovery.wait_for_device',side_effect=lambda path,valid:c.read()) as returned:
-            self.assertEqual(reset_device(b'a',lambda:True),b'a')
+            self.assertEqual(reset_device(b'a',lambda:True),RecoveryResult(b'a',True))
         reconnect.assert_called_once();returned.assert_called_once();self.assertFalse(d.saved)
 
 

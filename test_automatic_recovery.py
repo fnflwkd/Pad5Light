@@ -17,6 +17,11 @@ class Tests(unittest.TestCase):
  def test_no_journal_no_device_query(self):self.run_case(pending=False).studio_window.discover.assert_not_called()
  def test_closing_no_retry(self):
   app=NS(closing=True);tick(app,100);self.assertFalse(hasattr(app,'recovery_retry_at'))
+ def test_manual_recovery_owns_audio_stop_and_retries(self):
+  app=NS(closing=False,stop=Mock(),engine=object(),recovery_active=True,
+         xbox=NS(worker=NS(alive=False,run_error='lost input')))
+  tick(app,100)
+  app.stop.assert_not_called();self.assertFalse(hasattr(app,'recovery_retry_at'))
 
 import test_xbox_source_remap as source
 import test_temporary_remap as temporary

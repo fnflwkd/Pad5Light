@@ -48,6 +48,22 @@ class CoexistTests(unittest.TestCase):
         self.session.close()
         self.assertEqual(self.d.devices,[OTHER]);self.assertTrue(self.d.on)
         self.assertEqual(self.d.writes,[]);self.assertFalse(self.path.exists())
+    def test_external_allowlist_update_during_journal_write_is_preserved(self):
+        original=h.write_journal
+        def interleave(path,data):
+            original(path,data)
+            if not data['untouched']:self.d.apps=['another.exe',IMAGE]
+        with patch.object(h,'write_journal',side_effect=interleave):
+            with self.assertRaisesRegex(RuntimeError,'외부 설정 변경'):self.session.begin(b'path')
+        self.session.close()
+        self.assertEqual(self.d.apps,['another.exe',IMAGE])
+        self.assertFalse(self.d.writes);self.assertFalse(self.path.exists())
+    def test_inverse_enabled_during_session_defers_restore_without_writes(self):
+        self.session.begin(b'path');self.d.writes.clear();self.d.inverse=True
+        with self.assertRaisesRegex(RuntimeError,'반전'):self.session.close()
+        self.assertFalse(self.d.writes);self.assertTrue(self.path.exists())
+        self.d.inverse=False;self.session.close()
+        self.assertFalse(self.d.on);self.assertFalse(self.path.exists())
     def test_invalid_saved_list_keeps_journal(self):
         self.d.devices=[OTHER];self.session.begin(b'path')
         data=json.loads(self.path.read_text(encoding='utf8'));data['saved_devices']='invalid'

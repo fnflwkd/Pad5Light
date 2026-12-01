@@ -26,8 +26,9 @@ class GyroDeleteTests(unittest.TestCase):
    self.assertEqual(c.read().rows,(EMPTY,)*32)
 
 class UnsupportedCleanupTests(unittest.TestCase):
- def test_failed_audio_stops_even_when_protocol_retry_blocked(self):
+ def test_confirmed_disconnect_stops_audio_even_when_protocol_retry_blocked(self):
   fixture=recovery_fixture.RecoveryTests();app=fixture.app();app.engine=object()
+  app.disconnected_paths={b'a'}
   app.unsupported_remap=(b'a','[STUDIO_UNSUPPORTED] future firmware')
   fixture.tick(app,100);fixture.tick(app,200)
   app.stop.assert_called_once();app.studio_window.discover.assert_not_called()

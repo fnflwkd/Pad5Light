@@ -4,7 +4,7 @@ from unittest.mock import patch
 from test_firmware_compat import FirmwareDevice,SUPPORTED
 from remapping import MacroClient
 from remap_connection import Applied
-from connection_recovery import reset_device,DeviceAbsent
+from connection_recovery import reset_device,DeviceAbsent,RecoveryResult
 class ResetProtocolTests(unittest.TestCase):
  def patches(self,c):
   stack=ExitStack()
@@ -17,7 +17,7 @@ class ResetProtocolTests(unittest.TestCase):
      d=FirmwareDevice(version,20 if version in SUPPORTED[2:] else 19);c=MacroClient(d,sleep=lambda _:None)
      d.active=index;d.live=copy.deepcopy(d.profiles[index]);d.live['fields'][6]=bytes([60])+bytes(7)
      before=copy.deepcopy(d.profiles);rows=tuple(d.rows)
-     with self.patches(c):self.assertEqual(reset_device(b'a',lambda:True),b'a')
+     with self.patches(c):self.assertEqual(reset_device(b'a',lambda:True),RecoveryResult(b'a',True))
      self.assertEqual(d.activated,[index]);self.assertEqual(d.live,before[index]);self.assertEqual(d.profiles,before);self.assertEqual(tuple(d.rows),rows)
      self.assertFalse(d.saved);self.assertNotIn(0x19,[p[2] for p in d.sent])
  def test_schema_migration_is_verified_without_false_failure(self):

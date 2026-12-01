@@ -50,7 +50,9 @@ class KeyboardPreview:
         prototype=C.WINFUNCTYPE(C.c_ssize_t,W.HWND,W.UINT,W.WPARAM,W.LPARAM)
         self.callback=prototype(self.proc)
         self.old=u.SetWindowLongPtrW(hwnd,-4,C.cast(self.callback,C.c_void_p))
-        if not self.old:raise C.WinError(C.get_last_error())
+        if not self.old:
+            self.callback=None
+            raise C.WinError(C.get_last_error())
         r=Registration(1,6,0x100,hwnd)
         if not u.RegisterRawInputDevices(C.byref(r),1,C.sizeof(r)):
             error=C.WinError(C.get_last_error());self.stop();raise error
@@ -74,12 +76,12 @@ class KeyboardPreview:
         return self.user.CallWindowProcW(self.old,hwnd,message,wparam,lparam)
     def stop(self):
         errors=[]
-        if self.registered or self.old:
+        if self.registered:
             r=Registration(1,6,1,None)
             try:
                 if not self.user.RegisterRawInputDevices(C.byref(r),1,C.sizeof(r)):raise OSError('키보드 관측 해제 실패')
                 self.registered=False
-            except Exception as exc:self.registered=True;errors.append(str(exc))
+            except Exception as exc:errors.append(str(exc))
         if self.old:
             try:
                 if not self.user.SetWindowLongPtrW(self.hwnd,-4,self.old):raise OSError('키보드 관측 창 복원 실패')

@@ -45,6 +45,8 @@ class TroubleshootWindow:
         if self.owner.busy:self.updater_status.configure(text='업데이터 자동 실행 설정 중 · 관리자 승인과 완료를 기다립니다.')
         self.render()
     def available(self):
+        output_gate=getattr(self.owner.app,'output_management_reason',None)
+        if callable(output_gate) and output_gate():return False
         return not self.owner.busy and not self.owner.worker.alive and not self.owner.app.closing
     def refresh(self):
         if not self.available():return

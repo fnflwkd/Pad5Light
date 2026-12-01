@@ -58,13 +58,15 @@ class Switch(tk.Canvas):
         self.create_oval(x,6,x+14,20,fill=knob,outline=knob)
 
 class App:
-    def __init__(self,root):
+    def __init__(self,root,*,studio_auto_read=None,enumerate_devices=True,auto_tasks=True,settings_dir=None):
         self.closing=False;self.stopping=False;self.intent_generation=0;self.last_game_path=None
         self.shortcut=ShortcutMonitor()
         self.session_timer=None;self.session_ready=False;self.games_busy=False;self.games_queue=queue.Queue()
         self.root=root; self.engine=None; self.connection=None; self.last_render=None; self.device_channel_cache={}
-        root.title('DS5 Light · 1.1'); root.configure(bg=BG)
-        root.iconbitmap(default=str(Path(__file__).resolve().parent/'assets'/'dslight.ico'))
+        root.title('DS5 Light · 1.3.4'); root.configure(bg=BG)
+        icon_name = getattr(self, 'app_icon', 'dslight.ico')
+        if icon_name and (Path(__file__).resolve().parent/'assets'/icon_name).is_file():
+            root.iconbitmap(default=str(Path(__file__).resolve().parent/'assets'/icon_name))
         from ui_viewport import Viewport, fit, watch_popups, fit_content
         self.viewport=Viewport(root);body=self.viewport.body
         fit(root,1040,900);watch_popups(root)
@@ -96,6 +98,7 @@ class App:
         if self.controls.mode not in ('normal','pure') or not 0<=self.controls.strength<=1 or self.controls.limiter not in ('soft','hard'):
             raise ValueError(tr('PC 기본 설정 오류'))
         preset_path=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'DS5Light'/'presets.json'
+        if settings_dir is not None:preset_path=Path(settings_dir)/'presets.json'
         if '--preset-test-path' in sys.argv: preset_path=Path(sys.argv[sys.argv.index('--preset-test-path')+1])
         session_path=preset_path.with_name('last_settings.json')
         if '--preset-test-path' in sys.argv:session_path=preset_path.with_suffix('.session.json')
@@ -104,7 +107,7 @@ class App:
         self.process_order=tk.StringVar(value=list(PROCESS_SORT)[0])
         self.game_selection=tk.StringVar()
         self.store=PresetStore(preset_path); self.desired_game=''; self.game_map={}; self.game_names={}
-        self.ds=devices(); self.inputs=[AUTO]+[d['name'] for d in self.ds if d.get('isLoopbackDevice') and 'dualsense' not in d['name'].lower()]
+        self.ds=devices() if enumerate_devices else []; self.inputs=[AUTO]+[d['name'] for d in self.ds if d.get('isLoopbackDevice') and 'dualsense' not in d['name'].lower()]
         self.outputs=[AUTO]+[d['name'] for d in self.ds if d['maxOutputChannels']>=4 and 'dualsense' in d['name'].lower()]
         c=self.controls
         self.scope=tk.StringVar(value='device'); self.channel=tk.StringVar(value=list(CHANNELS)[0])
@@ -122,11 +125,12 @@ class App:
         self.common_profile=ttk.Frame(body,padding=(10,0,10,2));self.common_profile.pack(fill='x')
         self.tabs=ttk.Notebook(body);self.tabs.pack(fill='both',expand=True)
         audio_tab=tk.Frame(self.tabs,bg=BG);remap_tab=ttk.Frame(self.tabs)
+        self.audio_tab=audio_tab;self.remap_tab=remap_tab
         self.tabs.add(audio_tab,text=tr('오디오햅틱'));self.tabs.add(remap_tab,text='리매핑 · 키 조합' if LANGUAGE=='ko' else 'Remapping · Key combos')
         outer=tk.Frame(audio_tab,bg=BG); outer.pack(fill='both',expand=True,padx=12,pady=5); outer.columnconfigure(0,weight=1); outer.rowconfigure(2,weight=1)
         head=tk.Frame(outer,bg=BG); head.grid(row=0,column=0,sticky='ew',pady=(0,4))
         tk.Label(head,text=tr('오디오햅틱'),bg=BG,fg=FG,font=('맑은 고딕',21,'bold')).pack(side='left')
-        tk.Label(head,text=tr('게임 소리는 그대로, 동글로 보내는 복사본만 처리'),bg=BG,fg=MUTED,font=('맑은 고딕',10)).pack(side='left',padx=20,pady=(6,0))
+        self.route_label=tk.Label(head,text=tr('게임 소리는 그대로, 동글로 보내는 복사본만 처리'),bg=BG,fg=MUTED,font=('맑은 고딕',10));self.route_label.pack(side='left',padx=20,pady=(6,0))
         self.language_choice=ttk.Combobox(head,values=['한국어','English'],state='readonly',width=10)
         self.language_choice.set('한국어' if LANGUAGE=='ko' else 'English'); self.language_choice.pack(side='right',padx=(12,0))
         self.language_choice.bind('<<ComboboxSelected>>',self.change_language)
@@ -158,8 +162,9 @@ class App:
         left=self.card(cards); left.grid(row=0,column=0,sticky='nsew',padx=(0,5))
         right=self.card(cards); right.grid(row=1,column=0,sticky='nsew',padx=(0,5),pady=(6,0))
         studio_card=self.card(cards);studio_card.grid(row=0,column=1,rowspan=2,sticky='nsew',padx=(5,0))
+        self.studio_card=studio_card
         from studio_ui import StudioWindow
-        self.studio_window=StudioWindow(self,parent=studio_card,controls_parent=self.common_bar,profile_parent=self.common_profile,auto_read='--preset-test-path' not in sys.argv and '--smoke-test' not in sys.argv)
+        self.studio_window=StudioWindow(self,parent=studio_card,controls_parent=self.common_bar,profile_parent=self.common_profile,auto_read=('--preset-test-path' not in sys.argv and '--smoke-test' not in sys.argv) if studio_auto_read is None else studio_auto_read)
         ttk.Label(left,text=tr('01   사용할 채널'),font=('맑은 고딕',12,'bold')).pack(anchor='w')
         self.channel_choice=ttk.Combobox(left,values=list(CHANNELS),textvariable=self.channel,state='readonly')
         self.channel_choice.pack(fill='x',pady=(6,0))
@@ -225,7 +230,8 @@ class App:
             var.trace_add('write',self.schedule_session)
         if self.session.error:self.status.set(('마지막 설정 파일 오류 · 원본 보존: ' if LANGUAGE=='ko' else 'Last settings unreadable; preserved: ')+self.session.error)
         if self.store.error: root.after(100,lambda:messagebox.showerror(tr('프리셋 파일 오류'),str(self.store.path)+'\n'+tr(self.store.error)+tr('\n기존 파일을 보존하기 위해 저장이 차단됩니다.'),parent=root))
-        root.after(150,self.refresh_games); root.after(1000,self.tick)
+        if auto_tasks:
+            root.after(150,self.refresh_games); self.tick_timer=root.after(1000,self.tick)
     def game_selected(self,event=None):
         self.desired_game=self.game_names.get(self.game.get(),'');self.schedule_session()
         if self.engine:return
@@ -256,16 +262,32 @@ class App:
     def delete_slot(self):
         if self.engine:return
         try:
-            i=self.slot.current();self.store.delete(i);self.features.prune(self.store.slots);self.refresh_slots(i)
-        except Exception as exc:self.status.set(tr(str(exc)))
+            i=self.slot.current();self.store.delete(i)
+        except Exception as exc:
+            self.status.set(tr(str(exc)));return
+        self.refresh_slots(i)
+        self.notice.set(tr(f'{i+1:02d}번 프리셋 삭제됨'))
+        self.prune_preset_links()
+    def prune_preset_links(self):
+        # PC presets and game links are independent atomic files. A failed link
+        # cleanup must not hide an already committed preset change. resolve()
+        # checks the preset fingerprint, so retained links cannot apply stale data.
+        try:self.features.prune(self.store.slots)
+        except Exception as exc:
+            prefix='프리셋 변경 완료 · 게임 연결 정리 실패: ' if LANGUAGE=='ko' else 'Preset change saved; game link cleanup failed: '
+            self.status.set(prefix+str(exc))
     def configure_shortcut(self):
         config=self.features.value['shortcut']
         text=simpledialog.askstring(tr('음소거 단축키'),tr('현재 활성 창으로 전송 · 빈칸은 OFF · 예: CTRL+F13'),initialvalue=config['keys'] if config['enabled'] else '',parent=self.root)
         if text is None:return
         try:
             import copy
-            if text.strip():parse_keys(text)
-            doc=copy.deepcopy(self.features.value);doc['shortcut']={'enabled':bool(text.strip()),'keys':text.strip().upper() or 'F13'}
+            keys=text.strip()
+            if keys:
+                parse_keys(keys)
+                if self.remap_panel.stop_preview() is False:
+                    self.status.set('입력 테스트 정리 후 음소거 단축키를 설정하세요.');return
+            doc=copy.deepcopy(self.features.value);doc['shortcut']={'enabled':bool(keys),'keys':keys.upper() or 'F13'}
             self.features.save(doc);self.shortcut.stop();self.sync_shortcut()
         except Exception as exc:self.status.set(tr(str(exc)))
     def sync_shortcut(self):
@@ -363,8 +385,11 @@ class App:
             if not self.studio_window.busy:self.shared_read_pending=False
     def finish_device_read(self):
         if not self.shared_read_pending or self.studio_window.busy:return
+        from device_read_state import blocked,selected_path
         panel=self.studio_window
-        if not panel.connected or panel.profile is None:
+        controller=getattr(self,'recovery_controller',None)
+        recovery_path=controller.path if getattr(controller,'phase',None)=='refresh' else getattr(self,'reconnect_path',None)
+        if not panel.connected or panel.profile is None or (recovery_path is not None and selected_path(self)!=recovery_path):
             self.shared_read_pending=False;return
         if self.shared_read_pending is True:
             # Complete the option query before starting the remapping transaction.
@@ -374,14 +399,16 @@ class App:
                 settings.read()
                 if panel.busy:return
         self.shared_read_pending=False
-        from device_read_state import blocked
-        if not blocked(self):self.remap_panel.read()
+        if blocked(self):return
+        if recovery_path is None:self.remap_panel.read()
+        else:self.remap_panel.read(recovery_path=recovery_path)
 
     def update_common_controls(self):
         if not hasattr(self,'remap_panel'):return
         from task_exclusion import management_busy
-        p=self.studio_window;busy=p.busy or self.remap_panel.busy or bool(self.engine) or management_busy(self)
-        read_busy=p.busy or self.remap_panel.busy or management_busy(self)
+        p=self.studio_window
+        read_busy=p.busy or self.remap_panel.busy or management_busy(self) or self.closing
+        busy=read_busy or bool(self.engine)
         p.refresh.configure(state='disabled' if read_busy or self.closing else 'normal')
         if busy:
             p.apply.configure(state='disabled');p.choice.configure(state='disabled');p.device.configure(state='disabled')
@@ -400,8 +427,12 @@ class App:
         ch=self.capture_channels(); active=bool(self.engine); filtering=self.filter_on.get()
         if self.scope.get()=='device' and ch in (2,6,8):
             self.device_channel_cache[self.source.get()]=ch
-            self.channel.set(next(k for k,v in CHANNELS.items() if v==ch))
-        state=(ch,active,filtering,self.scope.get(),self.channel.get(),self.source.get(),self.destination.get(),self.mode.get(),round(self.strength.get(),3),self.rear.get(),self.lfe.get(),self.center.get(),self.limiter.get())
+            channel=next(k for k,v in CHANNELS.items() if v==ch)
+            if self.channel.get()!=channel:self.channel.set(channel)
+        from audio import pending_cleanup
+        cleanup_pending=pending_cleanup()
+        phase=getattr(self.engine,'phase','running') if active else 'idle'
+        state=(cleanup_pending,phase,self.stopping,ch,active,filtering,self.scope.get(),self.channel.get(),self.source.get(),self.destination.get(),self.mode.get(),round(self.strength.get(),3),self.rear.get(),self.lfe.get(),self.center.get(),self.limiter.get())
         if state==self.last_render: return
         self.last_render=state
         available=ch in (6,8) or ch is None and CHANNELS[self.channel.get()] in (6,8)
@@ -426,11 +457,11 @@ class App:
         self.refresh_button.configure(state='normal' if self.scope.get()=='process' and not active and not self.games_busy else 'disabled')
         self.order_box.configure(state='disabled' if active or self.games_busy else 'readonly')
         self.load_button.configure(state='disabled' if active else 'normal')
-        self.start_button.configure(state='disabled' if active or self.games_busy or self.studio_window.busy or self.remap_panel.busy else 'normal'); self.stop_button.configure(state='normal' if active or restart_pending(self) else 'disabled')
         route=tr('선택 게임') if self.scope.get()=='process' else tr('장치 전체')
         self.flow.configure(text=tr(f'{route} → 채널 선택 → PC 필터 ')+(tr('켜짐') if filtering else tr('꺼짐'))+' → Studio' if self.mode.get()=='normal' else tr('퓨어 미지원 · 추가 오디오 출력 무음'))
         self.connection_summary.configure(text=tr(f"{'일반 모드' if self.mode.get()=='normal' else '퓨어 · 무음'}   ·   {self.channel.get()} · 캡처 {self.engine.capture_channels if self.engine and self.engine.capture_channels else '대기'}ch   ·   출력: ")+(tr('자동 선택') if self.destination.get()==AUTO else self.destination.get()[:28]))
-        self.badge.configure(text=tr('실행 중') if active else tr('정지'),fg=ACCENT if active else MUTED)
+        badge='정리 미확인' if cleanup_pending else '정지 중' if active and self.stopping else '실행 중' if active and phase=='running' else '연결 중…' if active else '정지'
+        self.badge.configure(text=tr(badge),fg=ACCENT if active and phase=='running' and not self.stopping and not cleanup_pending else MUTED)
         if self.connection and self.connection.winfo_exists(): self.render_connection()
     def set_strength(self,value): self.strength.set(value); self.update_controls()
     def toggle_details(self):
@@ -492,9 +523,10 @@ class App:
             self.update_controls(); i=self.slot.current()
             self.store.save(i,dict(name=self.slot_name.get(),game_exe=self.game_names.get(self.game.get(),self.desired_game),
                 scope=self.scope.get(),channels=CHANNELS[self.channel.get()],input=canonical_device(self.source.get()),output=canonical_device(self.destination.get()),controls=asdict(self.controls)))
-            self.features.prune(self.store.slots)
-            self.refresh_slots(i); self.notice.set(tr(f'{i+1:02d}번 저장됨 · ')+self.slot_name.get())
-        except Exception as exc: messagebox.showerror(tr('프리셋 저장 실패'),tr(str(exc)),parent=self.root)
+        except Exception as exc:
+            messagebox.showerror(tr('프리셋 저장 실패'),tr(str(exc)),parent=self.root);return
+        self.refresh_slots(i); self.notice.set(tr(f'{i+1:02d}번 저장됨 · ')+self.slot_name.get())
+        self.prune_preset_links()
     def load_slot(self):
         if self.engine: return
         item=self.store.slots[self.slot.current()]
@@ -565,10 +597,11 @@ class App:
         except Exception as exc: messagebox.showerror(tr('시작 실패'),tr(str(exc)),parent=self.root)
     def stop(self):
         self.intent_generation+=1
+        # Revoke output before ancillary UI cancellation, which can itself fail.
+        if self.engine:self.engine.stop_event.set()
         panel=getattr(self,'studio_window',None)
         if panel:panel.cancel_pending()
         if not self.engine:return True
-        self.engine.stop_event.set()
         if not self.stopping:
             self.stopping=True
         self.status.set(tr('정지 대기 중 · 드라이버 응답을 기다립니다.'))
@@ -588,12 +621,22 @@ class App:
             from shutdown_cleanup import CaptureCleanup
             self.shutdown_started=time.monotonic();self.shutdown_detail='진행 중인 작업을 정리합니다.'
             self.capture_cleanup=CaptureCleanup();self.temporary_cleanup=CaptureCleanup(temporary=True);self.closing=True
+            controller=getattr(self,'recovery_controller',None)
+            cancel=getattr(controller,'cancel_for_close',None)
+            if callable(cancel):cancel()
+            self.shutdown_stop_errors={}
+            App._request_shutdown_stops(self)
             if hasattr(self,'work_indicator'):self.work_indicator.update()
-            preview=getattr(self,'remap_panel',None)
-            if preview is not None:preview.stop_preview()
-            self.stop();self.shortcut.stop();self.battery.close()
-            if hasattr(self,'xbox'):self.xbox.close()
-            self.studio_window.cancel_pending()
+        if getattr(self,'shutdown_stop_errors',None):
+            from shutdown_cleanup import record_failure
+            detail='; '.join(f'{name}: {error}' for name,error in self.shutdown_stop_errors.items())
+            saved=record_failure(detail)
+            prompt=('정리 요청 실패 · '+detail+'\n재시도: 남은 정리 요청 다시 실행\n취소: 종료 취소 (출력 자동 재시작 없음)' if LANGUAGE=='ko' else 'Cleanup request failed: '+detail+'\nRetry: retry the remaining cleanup requests\nCancel: cancel shutdown without restarting output')
+            if not saved:prompt+=('\n오류 기록 저장 실패 · 화면 내용을 보관하세요.' if LANGUAGE=='ko' else '\nCould not save the error log. Keep this message.')
+            if messagebox.askretrycancel('종료 준비 실패' if LANGUAGE=='ko' else 'Shutdown cleanup failed',prompt,parent=self.root):
+                App._request_shutdown_stops(self,retry=True)
+                self.close_timer=self.root.after(100,self.close);return
+            App._cancel_close(self);return
         if hasattr(self,'work_indicator'):self.work_indicator.update()
         recovery_thread=getattr(self,'recovery_thread',None)
         if recovery_thread is not None and recovery_thread.is_alive():
@@ -613,10 +656,22 @@ class App:
         if hasattr(self,'xbox') and not self.xbox.finish_close():
             self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='임시 리맵을 원래 설정으로 복원 중'
+        if getattr(self,'shutdown_preview_pending',False):
+            self.shutdown_preview_pending=False
+            try:preview_stopped=self.remap_panel.stop_preview()
+            except Exception as exc:
+                self.shutdown_stop_errors['preview']=str(exc)
+                self.close_timer=self.root.after(100,self.close);return
+            if preview_stopped is False:
+                from shutdown_cleanup import record_failure
+                record_failure('입력 테스트 종료 미확인 · 임시 리맵 복구 기록을 다음 실행에 남겼습니다.')
+                self.temporary_cleanup.done=True
         if hasattr(self,'temporary_cleanup') and not self.temporary_cleanup.finish(self.root):
             self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='남은 게임 오디오 캡처 정리 중'
         if not self.capture_cleanup.finish(self.root):
+            if getattr(self.capture_cleanup,'cancelled',False) is True:
+                App._cancel_close(self);return
             self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='마지막 설정 저장 중'
         if hasattr(self,'work_indicator'):
@@ -626,16 +681,46 @@ class App:
             if messagebox.askretrycancel('종료 전 설정 저장 실패','마지막 설정을 저장하지 못했습니다.'+note+' 다시 시도할까요?\n취소하면 저장하지 않고 종료합니다.',parent=self.root):
                 self.close_timer=self.root.after(100,self.close);return
         self.close_callback()
+    def _request_shutdown_stops(self,retry=False):
+        preview=getattr(self,'remap_panel',None)
+        actions=[('preview',lambda:preview.stop_preview() if preview is not None else True),
+                 ('audio',self.stop),('shortcut',self.shortcut.stop),('battery',self.battery.close),
+                 ('studio',self.studio_window.cancel_pending)]
+        if hasattr(self,'xbox'):actions.append(('xbox',self.xbox.close))
+        for name,action in actions:
+            if retry and name not in self.shutdown_stop_errors:continue
+            try:
+                result=action()
+                if name=='preview':self.shutdown_preview_pending=result is False
+                if name=='shortcut' and result is False:raise RuntimeError('음소거 단축키 정리 미확인: '+str(self.shortcut.status))
+                self.shutdown_stop_errors.pop(name,None)
+            except Exception as exc:self.shutdown_stop_errors[name]=str(exc)
+    def _cancel_close(self):
+        self.closing=False;self.close_timer=None
+        self.device_read_after_stop=False;self.shared_read_pending=False
+        self.shutdown_detail=('종료 취소 · 남은 정리 오류를 확인하고 종료를 다시 시도하세요.' if LANGUAGE=='ko' else 'Shutdown cancelled. Check the remaining cleanup error and try closing again.') if getattr(self,'shutdown_stop_errors',None) else ('종료 취소 · 정리되지 않은 오디오는 연결 복구 후 다시 시작하세요.' if LANGUAGE=='ko' else 'Shutdown cancelled. Recover the connection before restarting unconfirmed audio.')
+        self.status.set(self.shutdown_detail)
+        battery=getattr(self,'battery',None)
+        if battery is not None:battery.resume()
+        self.last_render=None;self.render()
+        timer=getattr(self,'tick_timer',None)
+        if timer:self.root.after_cancel(timer)
+        self.tick_timer=self.root.after(1000,self.tick)
+        resumed=getattr(self,'shutdown_cancelled',None)
+        if callable(resumed):resumed()
     def tick(self):
         # A transient UI/diagnostic error must not permanently stop all lifecycle
         # polling. Keep the next callback even if one component fails this tick.
+        timer=getattr(self,'tick_timer',None)
+        if timer:self.root.after_cancel(timer)
+        self.tick_timer=None
         try:App._tick(self)
         except Exception as exc:
             from remap_diagnostics import log
             log('화면 상태 갱신 실패 · 다음 주기에 재시도: '+str(exc))
         finally:
             if not self.closing:
-                try:self.root.after(1000,self.tick)
+                try:self.tick_timer=self.root.after(1000,self.tick)
                 except tk.TclError:pass  # Window already destroyed.
     def _tick(self):
         if hasattr(self,'work_indicator'):self.work_indicator.update()
@@ -644,6 +729,10 @@ class App:
         if hasattr(self,'remap_panel'):self.remap_panel.update_availability()
         if self.closing:return
         if self.engine and self.engine.thread and not self.engine.thread.is_alive():
+            guard=getattr(self.engine,'guard',None)
+            if guard is not None and guard.connection=='absent':
+                from guard_ui_sync import sync
+                sync(self.studio_window,guard)
             self.last_engine_stats=self.engine.stats()
             self.status.set(tr(self.engine.status));self.engine=None;self.stopping=False;self.last_render=None;self.render()
             if getattr(self,'device_read_after_stop',False):

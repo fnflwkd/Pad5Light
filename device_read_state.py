@@ -14,7 +14,9 @@ def complete(app):
     app.device_read_retry_pending=False
     app.unsupported_remap=None
     paths=getattr(app,'disconnected_paths',None)
-    if isinstance(paths,set):paths.discard(selected_path(app))
+    path=selected_path(app)
+    if isinstance(paths,set):paths.discard(path)
+    if getattr(app,'reconnect_path',None)==path:app.reconnect_path=None
 
 def disconnected(app,path=None):
     """UI-thread notification from an existing observer, never a new poller."""
@@ -24,6 +26,8 @@ def disconnected(app,path=None):
     if not isinstance(paths,set):paths=app.disconnected_paths=set()
     paths.add(path)
     if path!=selected_path(app):return
+    app.reconnect_path=path
+    app.recovery_retry_at=0
     retry(app)
     panel=getattr(app,'remap_panel',None)
     if panel is not None:panel.invalidate_snapshot()

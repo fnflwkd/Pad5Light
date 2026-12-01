@@ -21,6 +21,26 @@ class ObserverTests(unittest.TestCase):
     def test_preview_stop_does_not_discard_output_snapshot(self):
         p=XboxPreview();p.start();p.publish((0x1000,0,0,0,0,0,0),1);p.stop()
         self.assertEqual(p.latest[0][0],0x1000);p.start();self.assertNotEqual(p.state[0],0)
+    def test_finish_cannot_be_overwritten_by_an_inflight_input_publication(self):
+        p=XboxPreview();p.start()
+        publishing=threading.Event();resume=threading.Event();closing=threading.Event()
+        original=p._display
+        def display(*args):
+            publishing.set();resume.wait(2);original(*args)
+        def finish():
+            closing.set();p.finish()
+        with patch.object(p,'_display',side_effect=display):
+            publisher=threading.Thread(target=p.publish,args=((0x1000,0,0,0,0,0,0),),daemon=True)
+            stopper=threading.Thread(target=finish,daemon=True)
+            publisher.start()
+            try:
+                self.assertTrue(publishing.wait(2));stopper.start();self.assertTrue(closing.wait(2))
+                stopper.join(.05)
+            finally:resume.set()
+            publisher.join(2);stopper.join(2)
+        self.assertFalse(publisher.is_alive());self.assertFalse(stopper.is_alive())
+        self.assertFalse(p.enabled);self.assertFalse(p.events);self.assertEqual(p.state[0],0)
+        self.assertIsNone(p.last_received);self.assertIsNone(p.latest)
 
 class SwipeSensitivityTests(unittest.TestCase):
     def gesture(self,dx,dy):

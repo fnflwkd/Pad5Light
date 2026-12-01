@@ -12,8 +12,17 @@ def record_failure(error):
     except OSError:return False
     return True
 
+def recover_capture_owners():
+    from process_audio import recover_pending as recover_process
+    from audio import recover_pending as recover_audio
+    errors=[]
+    for label,action in (('게임 캡처',recover_process),('오디오 출력',recover_audio)):
+        try:action()
+        except Exception as exc:errors.append(label+': '+str(exc))
+    if errors:raise RuntimeError(' · '.join(errors))
+
 class CaptureCleanup:
-    def __init__(self,temporary=False):self.jobs=queue.Queue();self.busy=False;self.done=False;self.temporary=temporary
+    def __init__(self,temporary=False):self.jobs=queue.Queue();self.busy=False;self.done=False;self.temporary=temporary;self.cancelled=False
     def finish(self,root):
         if self.done:return True
         if not self.busy:
@@ -21,8 +30,10 @@ class CaptureCleanup:
                 from temporary_remap import owned_pending,restore_owned
                 pending=owned_pending();recover_pending=lambda:restore_owned(connected_only=True)
             else:
-                from process_audio import _PENDING,recover_pending
-                pending=bool(_PENDING)
+                from process_audio import _PENDING
+                from audio import pending_cleanup
+                pending=bool(_PENDING) or pending_cleanup()
+                recover_pending=recover_capture_owners
             if not pending:self.done=True;return True
             self.busy=True
             def work():
@@ -40,7 +51,7 @@ class CaptureCleanup:
         if error:
             saved=record_failure(error)
             note='오류 기록 저장 완료.' if saved else '오류 기록 저장 실패 · 화면 내용을 별도로 보관하세요.'
-            title='리맵 저장·복구 확인 필요' if self.temporary else '게임 오디오 종료 실패'
-            detail='재시도: 장치를 연결하고 원래 리맵 복원\n취소: 복구 기록을 남기고 종료. 다음 실행에서 리맵 문제 해결 → 임시 적용 전으로 되돌리기를 누르세요.\n저장 완료 미확정 안내가 나오면, 취소로 종료한 뒤 다시 실행하여 리맵 문제 해결 → 실패한 Pico 저장 다시 시도를 사용하세요.' if self.temporary else '재시도: 남은 캡처 작업 정리\n취소: 미정리 상태로 종료 (캡처 프로세스가 남아 있을 수 있습니다.)'
-            if messagebox.askretrycancel(title,str(error)+'\n'+note+'\n\n'+detail,parent=root):return False
+            detail='재시도: 남은 캡처·오디오 출력 정리\n취소: 종료 취소 (출력은 재시작하지 않으며, 미정리 상태를 보존합니다.)'
+            if not messagebox.askretrycancel('오디오 종료 실패',str(error)+'\n'+note+'\n\n'+detail,parent=root):self.cancelled=True
+            return False
         self.done=True;return True

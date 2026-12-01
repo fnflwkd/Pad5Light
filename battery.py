@@ -15,6 +15,12 @@ class BatteryMonitor:
         self.closed=threading.Event();self.generation=0
     def close(self):
         self.closed.set()
+    def resume(self):
+        if not self.closed.is_set():return
+        # Old workers retain their own cancellation event and generation. Keep
+        # busy until their completion is consumed before launching a new read.
+        self.generation+=1;self.closed=threading.Event()
+        self.force=True;self.next_check=0
     def refresh(self):
         self.force=True;self.next_check=0
     def tick(self,paused=False,preferred=None):
@@ -28,30 +34,31 @@ class BatteryMonitor:
         else:
             self.busy=False
             generation,sample=result
-            if generation==self.generation:
+            if generation==self.generation and sample is not None:
                 self.path,self.state,self.value,self.sampled_at,self.last_read=sample
                 self.next_check=self.clock()+self.PRESENCE_INTERVAL
         if paused or self.busy:return
         now=self.clock()
         if now<self.next_check and not self.force:return
         path=self.path;last=self.last_read;value=self.value;sampled=self.sampled_at;state=self.state
-        force=self.force;self.force=False;self.busy=True;generation=self.generation
+        force=self.force;self.force=False;self.busy=True;generation=self.generation;cancel=self.closed
         def work():
+            result=None
             try:
-                if self.closed.is_set():return
+                if cancel.is_set():return
                 candidates=[d['path'] for d in self.enumerate()]
                 selected=preferred if preferred in candidates else (candidates[0] if len(candidates)==1 and preferred is None else None)
                 if selected is None:
                     result=(None,'multiple' if len(candidates)>1 else 'disconnected',None,None,None)
                 elif force or selected!=path or last is None or now-last>=self.INTERVAL:
-                    if self.closed.is_set():return
-                    data=self.read(selected,action='read_battery',**({'valid':lambda:not self.closed.is_set() and generation==self.generation} if self.read is run_device else {}))
+                    if cancel.is_set():return
+                    data=self.read(selected,action='read_battery',**({'valid':lambda:not cancel.is_set() and generation==self.generation} if self.read is run_device else {}))
                     result=(selected,'ready' if data is not None else 'no_data',data,self.wall(),self.clock())
                 else:result=(path,state,value,sampled,last)
             except Exception:
                 # Never present cached percentage as a current reading on failure.
                 result=(None,'unavailable',None,None,None)
-            self.queue.put((generation,result))
+            finally:self.queue.put((generation,result))
         try:threading.Thread(target=work,daemon=True).start()
         except Exception:
             self.busy=False;self.state='unavailable';self.value=None;self.sampled_at=None

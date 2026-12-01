@@ -24,6 +24,12 @@ Usage:
     python ds5audio.py --verbose       # print stream stats
 
 Stop with Ctrl+C.
+
+Local modification: DS5Light QA134, 2026-12-01, accelerates only complete-frame
+front-channel byte extraction. Original source: artzox/DS5Dongle-Studio commit
+8613a5388baa77f8d9e389b20069d6918e3067a1; MIT notice: LICENSE-Studio.txt.
+Exact pre-change file: tests/fixtures/ds5audio_before_qa134.py; see
+docs/qa-134-final-dsp.md for provenance and byte-equivalence verification.
 """
 
 import os
@@ -544,14 +550,29 @@ def run(args):
                     if in_channels != 2:
                         # interleaved int16; pull ch0,ch1 from each frame
                         total = len(data) // (2 * in_channels)
-                        alls = struct.unpack("<" + "h" * (total * in_channels), data)
-                        st = bytearray()
-                        for i in range(total):
-                            base = i * in_channels
-                            l = alls[base]
-                            r = alls[base + 1] if in_channels > 1 else alls[base]
-                            st += struct.pack("<hh", l, r)
-                        data = bytes(st)
+                        # DS5Light QA134 local change (2026-12-01): preserve the
+                        # exact bytes using NumPy for ordinary complete buffers.
+                        # Keep the original struct path for missing NumPy,
+                        # incomplete frames, unusual buffers and channel values.
+                        byte_buffer = isinstance(data, (bytes, bytearray)) or (
+                            isinstance(data, memoryview) and data.c_contiguous
+                            and data.ndim == 1 and data.itemsize == 1)
+                        if (type(in_channels) is int and in_channels > 0 and total > 0
+                                and len(data) == total * 2 * in_channels
+                                and byte_buffer and _have_numpy()):
+                            import numpy as np
+                            pcm = np.frombuffer(data, dtype="<i2").reshape(total, in_channels)
+                            data = (np.repeat(pcm, 2, axis=1).tobytes() if in_channels == 1
+                                    else pcm[:, :2].tobytes())
+                        else:
+                            alls = struct.unpack("<" + "h" * (total * in_channels), data)
+                            st = bytearray()
+                            for i in range(total):
+                                base = i * in_channels
+                                l = alls[base]
+                                r = alls[base + 1] if in_channels > 1 else alls[base]
+                                st += struct.pack("<hh", l, r)
+                            data = bytes(st)
 
                     # Peak meter on the captured stereo (pre-resample) for diagnostics.
                     if args.verbose and data:

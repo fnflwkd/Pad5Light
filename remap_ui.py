@@ -461,6 +461,8 @@ class RemapPanel:
             self.selection_title.set(('오른쪽' if gesture&4 else '왼쪽')+' 절반 · '+SWIPE_DIRECTIONS[gesture&3]+' 스와이프')
             self.status.set('아래에서 실행할 키를 지정하세요. 한 손가락으로 밀고 떼면 한 번 실행됩니다.')
     def xbox_test_worker(self):
+        output_gate=getattr(self.app,'output_management_reason',None)
+        if callable(output_gate) and output_gate():return None
         w=getattr(getattr(self.app,'xbox',None),'worker',None)
         if not self.app.engine and w and w.alive and getattr(w,'phase',None)=='running' and not w.stop_event.is_set() and not w.paused.is_set() and not self.busy and not self.app.closing and not self.app.studio_window.busy:return w
         return None
@@ -525,9 +527,9 @@ class RemapPanel:
         hint=status+' · '+age+' · 최근 입력은 2.5초 후 사라집니다.'+(' · '+(self.keyboard_notice or self.keyboard_preview.error) if self.keyboard_notice or self.keyboard_preview.error else ' · Pico 키보드 입력 포함')
         if self.preview_hint.cget('text')!=hint:self.preview_hint.configure(text=hint)
         if self.preview.thread and not self.preview.thread.is_alive():
-            error=getattr(self.preview,'error',None);path=getattr(self.preview,'path',None)
+            input_lost=getattr(self.preview,'input_lost',False);path=getattr(self.preview,'path',None)
             self.stop_preview()
-            if error:
+            if input_lost:
                 from device_read_state import disconnected
                 disconnected(self.app,path)
                 self.update_availability(force=True)
@@ -602,16 +604,20 @@ class RemapPanel:
         matches=[i for i,r in enumerate(self.rows) if int.from_bytes(r[:4],'little')==chord and editable(r) and r!=EMPTY]
         from pad_combo import valid_group
         if len(matches)>1 and not valid_group([self.rows[i] for i in matches]):
+            self.select()
             self.status.set('같은 버튼에 여러 동작이 있습니다. 전체 목록에서 선택하세요.');self.toggle_advanced();return
         index=matches[0] if matches else next((i for i,r in enumerate(self.rows) if r==EMPTY),None)
-        if index is None:self.status.set('매크로 32개가 모두 사용 중입니다. 전체 목록에서 정리하세요.');return
-        self.selected_button=button;self.table.selection_set(str(index));self.select()
+        if index is None:
+            self.select()
+            self.status.set('매크로 32개가 모두 사용 중입니다. 전체 목록에서 정리하세요.');return
+        self.selected_button=button;self.table.selection_set(str(index));self.select(render=False)
         if not matches:
             for i,v in enumerate(self.inputs):v.set(i==button)
             self.enabled.set(True);self.hold.set(True);self.replace.set(True)
             self.output.set(BUTTONS[button] if BUTTONS[button] in OUTPUTS else 'Keyboard')
             self.keys.set('');self.label.set('');self.mapping_summary.set('기본 동작')
-        self.selection_title.set({'×':'✕','Mute':'음소거','Touchpad':'전체 클릭','터치패드 좌측 클릭':'좌측 클릭','터치패드 우측 클릭':'우측 클릭'}.get(BUTTONS[button],BUTTONS[button])+' 버튼');self.output_changed();self.mode_changed();self.draw_pad();self.update_availability(force=True)
+        self.selection_title.set({'×':'✕','Mute':'음소거','Touchpad':'전체 클릭','터치패드 좌측 클릭':'좌측 클릭','터치패드 우측 클릭':'우측 클릭'}.get(BUTTONS[button],BUTTONS[button])+' 버튼')
+        self.update_availability(force=True)
     def output_changed(self):
         keyboard=self.output.get()=='Keyboard'
         self.key_entry.configure(state='readonly' if keyboard else 'disabled')
@@ -658,14 +664,21 @@ class RemapPanel:
         except Exception as e:self.status.set(str(e))
     def load_preset(self):
         try:
-            if not self.draft_available():raise ValueError('현재 작업이 끝난 뒤 선택하세요.')
-            rows,disabled=self.preset_store.load(self.preset_index)
+            from task_exclusion import recovery_busy
+            if not self.draft_available() or recovery_busy(self.app):raise ValueError('현재 작업이 끝난 뒤 선택하세요.')
+            index=self.preset_index
+            snapshot=self.snapshot
+            rows,disabled=self.preset_store.load(index)
             for i,r in enumerate(rows):
-                if self.snapshot and (not editable(r) or not editable(self.snapshot.rows[i])) and r!=self.snapshot.rows[i]:
+                if snapshot and (not editable(r) or not editable(snapshot.rows[i])) and r!=snapshot.rows[i]:
                     raise ValueError('현재 Pico 2 W의 고급 매크로와 다른 프리셋입니다. 덮어쓰기를 차단했습니다.')
             if has_pending_edits(self) and not messagebox.askyesno('프리셋 불러오기','현재 편집 내용을 선택한 프리셋으로 바꿀까요? Pico 2 W에는 아직 적용하지 않습니다.',parent=self.app.root):return
+            if not self.draft_available() or recovery_busy(self.app) or self.snapshot is not snapshot or self.preset_index!=index:
+                raise ValueError('확인하는 동안 장치 또는 편집 상태가 바뀌었습니다. 프리셋을 다시 선택하세요.')
+            self.capture.reset()
+            self.pending_keyboard=False
             self.rows=rows;self.disabled=disabled | (ps_rows(rows) if self.ps_enabled.get() else 0);self.refresh();self.choose_button(self.selected_button)
-            self.update_availability();self.status.set('프리셋을 그림에 표시했습니다. Pico 2 W에 적용 전에는 장치 설정이 바뀌지 않습니다.' if self.snapshot else '프리셋 미리보기 · 편집과 적용은 Pico 2 W에서 읽은 뒤 가능합니다.')
+            self.status.set('프리셋을 그림에 표시했습니다. Pico 2 W에 적용 전에는 장치 설정이 바뀌지 않습니다.' if self.snapshot else '프리셋 미리보기 · 편집과 적용은 Pico 2 W에서 읽은 뒤 가능합니다.')
             return True
         except Exception as e:self.status.set(str(e))
     def target(self):
@@ -700,13 +713,21 @@ class RemapPanel:
         ready=self.edit_available()
         try:target=self.target()
         except ValueError:target=None
-        from task_exclusion import management_busy
+        from task_exclusion import management_busy,recovery_busy
         busy=bool(self.busy or self.app.closing or self.app.studio_window.busy or management_busy(self.app))
         preview_ready=self.xbox_test_worker() is not None or ready and not self.app.engine and not getattr(getattr(getattr(self.app,'xbox',None),'worker',None),'alive',False)
         from firmware_compat import gyro_supported
         firmware=getattr(self.snapshot,'firmware',None)
-        self.output.configure(values=[OUTPUT_LABELS.get(v,v) for v in OUTPUTS if v not in GYRO_OUTPUTS or gyro_supported(firmware)])
-        state=(firmware,ready,preview_ready,busy,target,self.ps_enabled.get(),self.common_apply.get(),self.pending_keyboard,self.index(),self.output.get(),self.gesture,self.action_mode.get(),editable(self.rows[self.index()]))
+        gyro_ready=gyro_supported(firmware)
+        if gyro_ready!=getattr(self,'output_gyro_ready',None):
+            self.output.configure(values=[OUTPUT_LABELS.get(v,v) for v in OUTPUTS if v not in GYRO_OUTPUTS or gyro_ready])
+            self.output_gyro_ready=gyro_ready
+        draft_ready=self.draft_available()
+        preset_ready=draft_ready and not recovery_busy(self.app)
+        common_ready=not self.common_apply.get() or bool(self.snapshot and not self.snapshot.profile.get('edited',True) and self.snapshot.profile.get('index') is not None)
+        index=self.index()
+        row_editable=editable(self.rows[index])
+        state=(firmware,ready,preview_ready,busy,target,draft_ready,preset_ready,common_ready,self.ps_enabled.get(),self.common_apply.get(),self.pending_keyboard,index,self.output.get(),self.gesture,self.action_mode.get(),row_editable)
         self.turbo_panel.render()
         if not force and state==getattr(self,'availability_state',None):return
         self.availability_state=state
@@ -716,21 +737,21 @@ class RemapPanel:
                 if isinstance(widget,(ttk.Button,ttk.Checkbutton,ttk.Entry,ttk.Combobox)):
                     widget.configure(state=('readonly' if isinstance(widget,(ttk.Entry,ttk.Combobox)) else 'normal') if enabled else 'disabled')
                 enable_tree(widget,enabled)
-        enable_tree(self.editor,ready and not self.ps_edit_blocked() and editable(self.rows[self.index()]))
+        editor_ready=ready and not self.ps_edit_blocked() and row_editable
+        enable_tree(self.editor,editor_ready)
         enable_tree(self.bottom,ready)
-        self.revert_button.configure(state='normal' if self.draft_available() else 'disabled')
+        self.revert_button.configure(state='normal' if draft_ready else 'disabled')
         self.ps_check.configure(state='normal' if ready and not self.pending_keyboard else 'disabled')
         self.common_check.configure(state='normal' if ready else 'disabled')
         self.read_button.configure(state='normal' if target is not None and not busy else 'disabled')
-        common_ready=not self.common_apply.get() or self.snapshot and not self.snapshot.profile.get('edited',True) and self.snapshot.profile.get('index') is not None
         self.apply_button.configure(state='normal' if ready and not self.pending_keyboard and common_ready else 'disabled')
         self.temporary_button.configure(state='normal' if ready and not self.pending_keyboard and not self.common_apply.get() else 'disabled')
         for button in (self.restore_temporary_button,self.retry_save_button):
             if button is not None and button.winfo_exists():button.configure(state='normal' if target is not None and not busy else 'disabled')
-        self.save_preset_button.configure(state='normal' if self.draft_available() and not self.pending_keyboard else 'disabled')
-        for button in self.preset_buttons:button.configure(state='normal' if self.draft_available() else 'disabled')
+        self.save_preset_button.configure(state='normal' if draft_ready and not self.pending_keyboard else 'disabled')
+        for button in self.preset_buttons:button.configure(state='normal' if preset_ready else 'disabled')
         self.preview_button.configure(state='normal' if preview_ready else 'disabled')
-        if ready and not self.ps_edit_blocked() and editable(self.rows[self.index()]):self.output_changed();self.mode_changed()
+        if editor_ready:self.output_changed();self.mode_changed()
         if not preview_ready and self.preview_timer is not None:self.stop_preview()
         if self.preview_timer is None:
             self.preview_hint.configure(text='Xbox 출력 버튼과 Pico 키보드 입력을 확인할 수 있습니다.' if self.xbox_test_worker() is not None else '입력 테스트: 오디오햅틱을 정지하면 시작할 수 있습니다.' if self.app.engine else 'Studio 작업이 끝난 뒤 입력 테스트를 시작하세요.' if busy else 'Pico 2 W에서 읽으면 버튼을 선택하고 설정할 수 있습니다.' if not ready else '패드의 버튼을 클릭하여 아래에서 설정하세요.')
@@ -747,7 +768,7 @@ class RemapPanel:
         selected=self.table.selection()
         if not selected:raise ValueError('행을 선택하세요.')
         return int(selected[0])
-    def select(self,event=None):
+    def select(self,event=None,*,render=True):
         self.swipe_group=None
         self.pending_keyboard=False
         i=self.index();r=self.rows[i];chord=int.from_bytes(r[:4],'little')
@@ -765,7 +786,7 @@ class RemapPanel:
         group=group_indices(self.rows,chord) if tagged(r) else []
         if group and valid_group([self.rows[j] for j in group]):
             self.action_mode.set('패드 키 조합');self.mapping_summary.set(' + '.join(describe(self.rows[j])[1] for j in group))
-        self.output_changed();self.mode_changed();self.draw_pad();self.update_availability(force=True)
+        if render:self.update_availability(force=True)
     def local_ready(self,editing=True):
         if editing and self.ps_edit_blocked():raise ValueError('PS 리맵을 편집하려면 Studio PS 단축키 사용을 해제하세요.')
         if not editing and self.pending_keyboard:raise ValueError('키보드 입력칸에서 지정할 키를 먼저 누르세요.')
@@ -840,6 +861,9 @@ class RemapPanel:
         if (self.app.engine and not pause_audio) or self.app.studio_window.busy:
             self.status.set('오디오와 Studio 작업을 정지한 뒤 진행하세요.');return
         if self.stop_preview() is False:return
+        if not inspect_only:
+            mark_match=getattr(self.app.studio_window,'mark_previous_slot_match',None)
+            if callable(mark_match):mark_match()
         self.app.studio_window.cancel_pending()
         if hasattr(self.app,'xbox'):self.app.xbox.pause()
         from remap_diagnostics import log
@@ -913,24 +937,41 @@ class RemapPanel:
         from device_read_state import complete
         complete(self.app)
         self.rows=list(result.rows);self.disabled=result.disabled;self.refresh();self.choose_button(self.selected_button)
-        self.status.set(applied.message if applied else '조회·검증 완료 · 프로필: '+result.profile.get('name','')+' · 버튼을 골라 원하는 동작으로 바꾸세요.')
+        profile=result.profile
+        profile_caption=getattr(self.app.studio_window,'profile_caption',None)
+        profile_label=profile_caption(profile) if callable(profile_caption) else None
+        if not isinstance(profile_label,str):
+            profile_label='슬롯 번호 미확인' if profile.get('index') is None else '프로필: '+(profile.get('name') or '이름 없음')
+        self.status.set(applied.message if applied else '조회·검증 완료 · '+profile_label+' · 버튼을 골라 원하는 동작으로 바꾸세요.')
         self.status.set(self.status.get()+f" · {max(0,elapsed):.1f}초")
         if audio_pause and (applied is None or applied.ready):
             resumed=audio_pause.resume()
             self.status.set(self.status.get()+(' · 오디오햅틱 자동 재개 요청' if resumed else ' · 오디오햅틱은 정지 상태입니다. 연결 상태를 확인하세요.'))
             if getattr(audio_pause,'resume_error',None):self.status.set(self.status.get()+' · '+str(audio_pause.resume_error))
-    def read(self):
+    def read(self,*,recovery_path=None):
         try:
             if self.busy or self.app.engine or self.app.studio_window.busy:
                 self.status.set('오디오와 Studio 작업을 정지한 뒤 진행하세요.');return
             path=self.target()
-            from temporary_remap import path_for,_owners
-            if path_for(path).exists() and path not in _owners:
+            if recovery_path is not None and path!=recovery_path:
+                self.status.set('복구 대상이 변경되었습니다. 연결을 다시 확인하세요.');return
+            if recovery_path is not None:
+                from xbox_remap_session import pending
+                if pending(path):
+                    self.status.set('Xbox 리맵 복구 기록이 남아 있습니다. 복원이 끝난 뒤 다시 읽으세요.');return
+            from temporary_remap import previous_pending
+            if previous_pending(path):
+                if recovery_path is not None:
+                    self.status.set('임시 리맵 복구 기록이 남아 있습니다. 연결 복구를 다시 누르세요.');return
                 if messagebox.askyesno('임시 리맵 복구 기록','이전 실행의 임시 리맵 복구 기록이 있습니다. 원래 리맵으로 복원할까요?',parent=self.app.root):
+                    if self.target()!=path:raise ValueError('확인하는 동안 선택 장치가 바뀌었습니다. 다시 조회하세요.')
                     self.restore_temporary();return
             if has_pending_edits(self):
+                if recovery_path is not None:
+                    self.status.set('적용하지 않은 편집이 남아 있습니다. 확인 후 다시 읽으세요.');return
                 if not messagebox.askyesno('다시 읽기','적용하지 않은 편집을 버리고 다시 읽을까요?',parent=self.app.root):return
             if self.busy:return
+            if self.target()!=path:raise ValueError('확인하는 동안 선택 장치가 바뀌었습니다. 다시 조회하세요.')
             self.path=path
             self.task(lambda:device_operation(path,lambda c:c.read(),lambda:not self.app.closing),inspect_only=True)
         except Exception as e:self.status.set(str(e))
@@ -960,22 +1001,33 @@ class RemapPanel:
         except Exception as exc:self.status.set(str(exc))
     def apply(self,temporary=False):
         try:
-            self.local_ready(editing=False);snapshot=self.snapshot;rows=tuple(self.rows);mask=self.disabled;path=self.path;ps=self.ps_enabled.get()
-            active=[r for i,r in enumerate(rows) if not mask&(1<<i)]
-            if self.app.features.value['shortcut']['enabled'] and any(int.from_bytes(r[:4],'little')&(1<<18) for r in active):
-                raise ValueError('연결 설정에서 DS5Light 음소거 단축키를 먼저 꺼 주세요.')
-            live=bool(getattr(getattr(getattr(self.app,'xbox',None),'worker',None),'alive',False))
+            self.local_ready(editing=False)
+            snapshot=self.snapshot
+            rows,mask,path,ps=tuple(self.rows),self.disabled,self.path,self.ps_enabled.get()
             common=self.common_apply.get()
             if common:
                 if temporary:raise ValueError('공통 저장은 임시 적용할 수 없습니다.')
                 if snapshot.profile.get('edited',True) or snapshot.profile.get('index') is None:raise ValueError('공통 저장 전 현재 Studio 프로필의 미저장 변경을 먼저 저장하고 다시 조회하세요.')
-                if not messagebox.askyesno('모든 프로필 공통 저장','저장된 Studio 프로필 전체에 현재 리매핑을 저장할까요?\n다른 설정과 프로필 이름은 보존하고, 작업 후 현재 프로필로 돌아옵니다.\n프로필당 약 1분, 많으면 수십 분 걸릴 수 있습니다. 다른 Studio 포털은 닫아 주세요.\n빈 슬롯·앞으로 추가할 프로필은 포함하지 않습니다.\n실패 시 일부만 저장되거나 현재 프로필이 바뀐 채 남을 수 있습니다.',parent=self.app.root):return
-                folder=self.app.store.path.parent/'remap_backups'
-                self.task(lambda:apply_common_connected(path,snapshot,rows,mask,False,folder,lambda:not self.app.closing,self.progress.put,ps_enabled=ps,live=live),pause_audio=True)
-                return
-            prompt=('저장하지 않고 임시 적용할까요?\n프로그램 종료 시 원래 리맵으로 복원합니다. 연결이 끊기면 다음 실행에서 리맵 문제 해결 → 임시 적용 전으로 되돌리기가 필요할 수 있습니다.' if temporary else '리맵 정의를 Pico에 저장할까요?\n다른 Studio 프로필에서 사용하는 리맵 정의에도 영향을 줍니다. 활성 상태를 유지하려면 현재 프로필도 저장하세요.')
-            if not messagebox.askyesno('임시 적용' if temporary else 'Pico에 저장',prompt,parent=self.app.root):return
+                title='모든 프로필 공통 저장'
+                prompt='저장된 Studio 프로필 전체에 현재 리매핑을 저장할까요?\n다른 설정과 프로필 이름은 보존하고, 작업 후 현재 프로필로 돌아옵니다.\n프로필당 약 1분, 많으면 수십 분 걸릴 수 있습니다. 다른 Studio 포털은 닫아 주세요.\n빈 슬롯·앞으로 추가할 프로필은 포함하지 않습니다.\n실패 시 일부만 저장되거나 현재 프로필이 바뀐 채 남을 수 있습니다.'
+            elif temporary:
+                title='임시 적용'
+                prompt='저장하지 않고 임시 적용할까요?\n프로그램 종료 시 원래 리맵으로 복원합니다. 연결이 끊기면 다시 연결하여 복원할 때까지 기록을 보존합니다.'
+            else:
+                title='Pico에 저장'
+                prompt='리맵 정의를 Pico에 저장할까요?\n다른 Studio 프로필에서 사용하는 리맵 정의에도 영향을 줍니다. 활성 상태를 유지하려면 현재 프로필도 저장하세요.'
+            if not messagebox.askyesno(title,prompt,parent=self.app.root):return
+            self.local_ready(editing=False)
+            if (self.snapshot is not snapshot or self.path!=path or tuple(self.rows)!=rows
+                or self.disabled!=mask or self.ps_enabled.get()!=ps or self.common_apply.get()!=common):
+                raise ValueError('확인하는 동안 장치 또는 편집 상태가 바뀌었습니다. 다시 적용하세요.')
+            if self.app.features.value['shortcut']['enabled'] and any(not mask&(1<<i) and int.from_bytes(r[:4],'little')&(1<<18) for i,r in enumerate(rows)):
+                raise ValueError('연결 설정에서 DS5Light 음소거 단축키를 먼저 꺼 주세요.')
             folder=self.app.store.path.parent/'remap_backups'
             live=bool(getattr(getattr(getattr(self.app,'xbox',None),'worker',None),'alive',False))
-            self.task(lambda:apply_connected(path,snapshot,rows,mask,False,folder,lambda:not self.app.closing,ps_enabled=ps,live=live,temporary=temporary),pause_audio=True)
+            valid=lambda:not self.app.closing
+            if common:
+                self.task(lambda:apply_common_connected(path,snapshot,rows,mask,False,folder,valid,self.progress.put,ps_enabled=ps,live=live),pause_audio=True)
+            else:
+                self.task(lambda:apply_connected(path,snapshot,rows,mask,False,folder,valid,ps_enabled=ps,live=live,temporary=temporary),pause_audio=True)
         except Exception as e:self.status.set(str(e))

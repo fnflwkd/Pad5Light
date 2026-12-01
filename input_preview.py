@@ -18,11 +18,13 @@ class InputPreview:
     def __init__(self):
         self.stop_event=threading.Event();self.thread=None
         self.state=(0,'테스트 꺼짐');self.last_received=None;self.error=None;self.path=None;self.pending_device=None
+        self.input_lost=False
         self.events=deque(maxlen=128)
     def start(self,path,factory=None):
         if self.stop() is False:raise RuntimeError(self.error or '이전 입력 테스트가 종료 중입니다.')
         if self.thread and self.thread.is_alive():raise RuntimeError('이전 입력 테스트가 종료 중입니다.')
         self.stop_event=threading.Event();self.state=(0,'입력 대기 중');self.events.clear();self.last_received=None;self.error=None;self.path=path
+        self.input_lost=False
         self.thread=threading.Thread(target=self.run,args=(path,factory),daemon=True)
         try:self.thread.start()
         except Exception:
@@ -46,7 +48,11 @@ class InputPreview:
                 factory=hid.device
             with _DEVICE_LOCK:
                 if self.stop_event.is_set():return
-                device=factory();device.open_path(path)
+                device=factory()
+                try:device.open_path(path)
+                except OSError:
+                    self.input_lost=not self.stop_event.is_set()
+                    raise
                 if device.set_nonblocking(1)==-1:raise OSError('입력 테스트 비차단 모드 전환 실패')
             last=time.monotonic();previous=0;click=TouchClick()
             while not self.stop_event.wait(.05):
@@ -55,7 +61,10 @@ class InputPreview:
                 try:
                     raw=None
                     for _ in range(256):
-                        report=device.read(64)
+                        try:report=device.read(64)
+                        except OSError:
+                            self.input_lost=not self.stop_event.is_set()
+                            raise
                         if not report:break
                         mask=button_mask(report)
                         down,half=click.update(report)
@@ -69,6 +78,7 @@ class InputPreview:
                     mask=previous;last=time.monotonic();self.last_received=last
                     self.state=(mask,'PC가 받은 패드 입력')
                 elif time.monotonic()-last>1:
+                    self.input_lost=not self.stop_event.is_set()
                     raise TimeoutError('새 입력 없음 · 입력 테스트를 종료하고 연결을 다시 확인합니다.')
         except Exception as exc:self.error=str(exc);self.state=(0,self.error)
         finally:

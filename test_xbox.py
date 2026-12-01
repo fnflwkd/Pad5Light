@@ -156,6 +156,15 @@ class UITests(unittest.TestCase):
         u.app=SimpleNamespace(closing=False,studio_window=SimpleNamespace(busy=False,
             device=SimpleNamespace(current=lambda:0),paths=[b'new']),remap_panel=SimpleNamespace(busy=False))
         u.begin();u.worker.start.assert_not_called()
+    def test_unreleased_shortcut_blocks_xbox_start(self):
+        u=object.__new__(XboxUI);u.worker=Mock();u.pending_path=b'pad';u.start_requested=True
+        u.app=SimpleNamespace(closing=False,studio_window=SimpleNamespace(busy=False,
+            device=SimpleNamespace(current=lambda:0),paths=[b'pad']),remap_panel=Mock(busy=False),
+            shortcut=Mock())
+        u.app.shortcut.stop.return_value=False
+        u.begin()
+        u.worker.start.assert_not_called();self.assertFalse(u.start_requested)
+        self.assertIn('음소거 단축키',u.worker.status)
 
 class StandaloneDriverTests(unittest.TestCase):
     def make_ui(self):
@@ -165,6 +174,17 @@ class StandaloneDriverTests(unittest.TestCase):
         u.jobs=queue.Queue();u.button=Mock();u.submit=Mock();u.begin=Mock();u.cancel=threading.Event()
         u.close_retry=False;u.close_error=None;u.close_ack=False
         return u
+    def test_shortcut_recovers_once_only_after_normal_xbox_stop(self):
+        for lost in (False,True):
+            with self.subTest(lost=lost):
+                u=self.make_ui()
+                panel=u.app.studio_window;panel.device.current=lambda:0;panel.paths=[b'pad']
+                panel.connected=True;panel.invalidate=Mock()
+                u.app.sync_shortcut=Mock();u.shortcut_restore_path=b'pad'
+                u.worker.path=b'pad';u.worker.input_lost=lost
+                u.tick();u.tick()
+                self.assertEqual(u.app.sync_shortcut.call_count,0 if lost else 1)
+                self.assertIsNone(u.shortcut_restore_path)
     def test_worker_start_failure_recovers_busy(self):
         u=self.make_ui();u.operation_started=None
         with patch('xbox_ui.threading.Thread.start',side_effect=RuntimeError('cannot start')):

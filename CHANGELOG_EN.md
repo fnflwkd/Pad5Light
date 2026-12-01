@@ -1,0 +1,24 @@
+# Release notes
+
+[한국어](CHANGELOG.md)
+
+## Pad5Light 1.4.0 Beta — 2026-12-02
+
+**DS5Light is now Pad5Light.** This is a beta release while device-specific hardware validation continues.
+
+### Added since DS5Light 1.3.3
+
+- **Studio, Bridge and XInput in one window.**
+- **Bridge audio haptics** with supported firmware and required settings.
+- **XInput audio haptics**, converting game audio into two-motor vibration.
+- **Separate output settings** retained when switching between routes.
+- **Live strength controls** for overall strength and audio-haptics sensitivity on Bridge/XInput.
+
+### Improved
+
+- Output switching, global stop and error handling.
+- Numeric readability, initial window size and compact output selection.
+- New name/icon and bilingual user guides.
+- Existing Studio settings, remapping, Xbox compatibility and driver installation prompts retained.
+
+Bridge/Flydigi hardware compatibility and feel remain under validation. XInput native-game-rumble mixing and Flydigi-specific triggers are not yet supported. See the [user guide](docs/USER_GUIDE_EN.md) for requirements.

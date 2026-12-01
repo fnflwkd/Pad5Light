@@ -150,12 +150,14 @@ def recover(path=None):
         backup_path(path).unlink(missing_ok=True);path.unlink(missing_ok=True)
         return '장치 설정 변경 전 중단 · 기존 설정 유지'
     with Driver() as driver:
+        if driver.flag(2054):
+            raise RuntimeError('HidHide 반전 모드가 켜져 있습니다. 복구 기록을 보존했습니다.')
         devices=driver.entries(2050)
         if data['version']==3:
             saved=data['saved_devices']
             same=lambda a,b:{x.casefold() for x in a}=={x.casefold() for x in b}
             active=driver.flag(2052)
-            if driver.flag(2054) or not (same(devices,[data['device']]) or same(devices,saved) and not active):
+            if not (same(devices,[data['device']]) or same(devices,saved) and not active):
                 raise RuntimeError('다른 프로그램이 HidHide 설정을 변경했습니다. 백업을 보존했습니다. 다른 변환 앱 종료 후 숨김 복구를 확인하세요.')
             if active:driver.active(False)
             if not same(devices,saved):driver.put_entries(2051,saved)
@@ -223,8 +225,14 @@ class Session:
             data['untouched']=True
             self.owned=True
             write_journal(self.path,data)
-            if driver.flag(2054) or driver.flag(2052)!=active or driver.entries(2050)!=devices:raise RuntimeError('숨김 변경 직전 외부 설정 변경 감지 · 백업 보존')
+            def unchanged():
+                return (not driver.flag(2054) and driver.flag(2052)==active
+                        and driver.entries(2050)==devices and driver.entries(2048)==apps)
+            if not unchanged():raise RuntimeError('숨김 변경 직전 외부 설정 변경 감지 · 백업 보존')
             data['untouched']=False;write_journal(self.path,data)
+            if not unchanged():
+                data['untouched']=True;write_journal(self.path,data)
+                raise RuntimeError('숨김 변경 직전 외부 설정 변경 감지 · 백업 보존')
             if data['added_app']:driver.put_entries(2049,apps+[image])
             if data['version']==3:driver.put_entries(2051,[device])
             elif data['added_device']:driver.put_entries(2051,devices+[device])

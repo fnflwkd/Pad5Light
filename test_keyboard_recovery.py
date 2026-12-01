@@ -43,6 +43,18 @@ class LiveKeyboardTests(unittest.TestCase):
    with self.assertRaisesRegex(RuntimeError,'keyboard missing'):
     w.settings_jobs.submit(w,lambda:Applied(None,'pending',True,False))
   fixtures.until(lambda:not w.alive);self.assertTrue(backend.closed);self.assertEqual(backend.states[-1],NEUTRAL)
+ def test_failed_live_reconnect_does_not_resend_zero_on_closed_handle(self):
+  from xbox_rumble import packet
+  old=fixtures.FakeDevice();backend=fixtures.FakeBackend();w=XboxInput();self.addCleanup(w.stop)
+  w.start(b'fake',lambda:old,lambda:backend);fixtures.until(lambda:w.updates>0)
+  backend.receive(70,50);fixtures.until(lambda:bool(old.writes))
+  with patch('remap_connection.complete_live_connection',side_effect=RuntimeError('keyboard missing')):
+   with self.assertRaisesRegex(RuntimeError,'keyboard missing'):
+    w.settings_jobs.submit(w,lambda:Applied(None,'pending',True,False))
+  fixtures.until(lambda:not w.alive)
+  self.assertEqual(old.writes[-1],packet(0,0))
+  self.assertNotIn('rumble',{error.kind for error in w.cleanup_errors})
+  self.assertTrue(old.closed);self.assertTrue(backend.closed)
  def test_connection_timeout_is_error_and_cancel_never_opens(self):
   with patch('remap_connection.ensure_connected',return_value=Applied(None,'timeout',ready=False)):
    with self.assertRaisesRegex(RuntimeError,'timeout'):complete_live_connection(b'fake',Applied(None,''),lambda:True)
@@ -58,13 +70,15 @@ class RecoveryTests(unittest.TestCase):
  def make(self):
   app=NS(closing=False,status=Mock(),engine=None,stop=Mock(),root=Mock(),
    remap_panel=NS(busy=False,stop_preview=Mock(return_value=True),revert=Mock(),invalidate_snapshot=Mock()),
-   studio_window=NS(busy=False,discover=Mock(),invalidate=Mock()),xbox=NS(busy=False,worker=NS(alive=False),disable=Mock()))
+   studio_window=NS(busy=False,connected=False,discover=Mock(),invalidate=Mock()),xbox=NS(busy=False,worker=NS(alive=False),disable=Mock()))
+  def start_discovery(**kwargs):app.studio_window.busy=True
+  app.studio_window.discover.side_effect=start_discovery
   app.root.after.side_effect=lambda ms,fn:self.callbacks.append(fn);self.callbacks=[]
   return app
  def inline(self,target,**kw):return NS(start=lambda:target())
  def test_stops_then_restores_and_reads_without_starting(self):
   app=self.make()
-  with patch('connection_recovery.threading.Thread',side_effect=self.inline),patch('task_exclusion.device_work_active',return_value=False),patch('connection_recovery.reset_device',return_value=b'a') as restore:
+  with patch('connection_recovery.threading.Thread',side_effect=self.inline),patch('task_exclusion.device_work_active',return_value=False),patch('connection_recovery.reset_device',return_value=connection_recovery.RecoveryResult(b'a',True)) as restore:
    connection_recovery.request(app);self.callbacks.pop()()
   app.stop.assert_called_once();app.xbox.disable.assert_called_once();restore.assert_called_once()
   app.remap_panel.revert.assert_called_once();app.studio_window.discover.assert_called_once();self.assertFalse(app.recovery_active);self.assertTrue(app.shared_read_pending)
@@ -92,7 +106,7 @@ class RecoveryTests(unittest.TestCase):
   self.assertTrue(app.recovery_waiting);self.assertIsNone(current_work(app));self.assertTrue(management_busy(app))
  def test_absent_device_retries_without_second_click(self):
   app=self.make()
-  with patch('connection_recovery.threading.Thread',side_effect=self.inline),patch('task_exclusion.device_work_active',return_value=False),patch('connection_recovery.reset_device',side_effect=[connection_recovery.DeviceAbsent('wait'),b'a']) as reset:
+  with patch('connection_recovery.threading.Thread',side_effect=self.inline),patch('task_exclusion.device_work_active',return_value=False),patch('connection_recovery.reset_device',side_effect=[connection_recovery.DeviceAbsent('wait'),connection_recovery.RecoveryResult(b'a',True)]) as reset:
    connection_recovery.request(app)
    for _ in range(3):self.callbacks.pop(0)()
   self.assertEqual(reset.call_count,2);self.assertFalse(app.recovery_active);app.studio_window.discover.assert_called_once()
@@ -101,5 +115,5 @@ class RecoveryTests(unittest.TestCase):
   with patch('connection_recovery.threading.Thread',return_value=NS(start=lambda:None)),patch('task_exclusion.device_work_active',return_value=False):connection_recovery.request(app)
   r=app.recovery_controller;r.deadline=0;self.callbacks.pop()()
   self.assertTrue(r.cancel.is_set());self.assertTrue(app.recovery_waiting)
-  r.results.put((b'a',None));self.callbacks.pop()()
+  r.results.put((connection_recovery.RecoveryResult(b'a',True),None));self.callbacks.pop()()
   app.studio_window.discover.assert_not_called();self.assertFalse(app.recovery_active)

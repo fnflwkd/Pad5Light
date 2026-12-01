@@ -63,7 +63,7 @@ class ShutdownTests(unittest.TestCase):
             self.assertFalse(c.finish(None));record.assert_called_once();self.assertFalse(c.done)
         c.busy=True;c.jobs.put(RuntimeError('remaining'))
         with patch('shutdown_cleanup.record_failure'),patch('shutdown_cleanup.messagebox.askretrycancel',return_value=False):
-            self.assertTrue(c.finish(None))
+            self.assertFalse(c.finish(None));self.assertTrue(c.cancelled);self.assertFalse(c.done)
     def test_pending_capture_blocks_exit_until_result(self):
         c=CaptureCleanup();c.busy=True
         self.assertFalse(c.finish(None));c.jobs.put(None);self.assertTrue(c.finish(None))

@@ -31,7 +31,10 @@ class RecoveryUITests(unittest.TestCase):
     def test_failure_without_journal_retries_with_draft_but_not_live_worker(self):
         from automatic_recovery import tick
         for draft,alive in ((False,False),(True,False),(False,True)):
-            app=NS(closing=False,remap_panel=Mock(),studio_window=Mock(),xbox=NS(worker=NS(alive=alive,run_error='input disconnected',cleanup_error=None)))
+            studio=NS(paths=[b'a'],device=Mock(current=lambda:0),discover=Mock())
+            app=NS(closing=False,remap_panel=Mock(),studio_window=studio,
+                   disconnected_paths={b'a'} if not alive else set(),
+                   xbox=NS(worker=NS(alive=alive,run_error='input disconnected',cleanup_error=None)))
             with patch('task_exclusion.device_work_active',return_value=False),patch('task_exclusion.management_busy',return_value=False),patch('remap_state.has_pending_edits',return_value=draft),patch('xbox_remap_session.pending',return_value=False),patch('temporary_remap.previous_pending',return_value=False),patch('hidhide.pending',return_value=False):
                 tick(app,100);tick(app,101)
             self.assertEqual(app.studio_window.discover.call_count,0 if alive else 1)

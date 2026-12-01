@@ -38,11 +38,13 @@ class PreviewTests(unittest.TestCase):
             def read(n,v=value):return v
             m,d=self.run_monitor(read);m.thread.join(1)
             self.assertFalse(m.thread.is_alive());self.assertEqual(m.state[0],0)
+            self.assertFalse(m.input_lost)
             self.assertIn('큐' if len(value)==64 else '형식',m.state[1]);d.close.assert_called_once()
     def test_disconnect_clears_highlight(self):
         def read(n):raise OSError('disconnected')
         m,d=self.run_monitor(read);m.thread.join(1)
         self.assertEqual(m.state,(0,'disconnected'));d.close.assert_called_once()
+        self.assertTrue(m.input_lost)
 
 
     def test_received_timestamp_survives_no_packet_and_resets_on_stop(self):

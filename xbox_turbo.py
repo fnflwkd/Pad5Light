@@ -16,7 +16,7 @@ class Turbo:
     def configure(self,targets,rate):self.configure_modes(targets,self.toggles,rate)
     def configure_modes(self,targets,toggles,rate):
         targets=frozenset(targets);toggles=frozenset(toggles)
-        if type(rate) is not int or rate not in RATES or any(type(i) is not int or i not in (*range(25),32,33) for i in targets|toggles):raise ValueError('지원하지 않는 터보/토글 설정')
+        if type(rate) is not int or rate not in RATES or any(type(i) is not int or i not in (*range(27),32,33) for i in targets|toggles):raise ValueError('지원하지 않는 터보/토글 설정')
         if any(16<=i<24 and i not in toggles for i in targets):raise ValueError('스와이프 터보는 토글과 함께 사용하세요.')
         if (targets,rate,toggles)!=self.settings[:3]:self.settings=(targets,rate,toggles,self.settings[3]+1)
     def reset(self):
@@ -77,12 +77,19 @@ class SourceTurboPanel:
         self.note=ttk.Label(message_area(parent,2),text='',wraplength=680,style='Muted.TLabel');self.note.pack(anchor='w',padx=8)
         self.render()
     def source(self):
-        from xbox_source_remap import INDEX
+        from xbox_source_remap import INDEX,SPECIAL_SOURCES
         from remapping import BUTTONS
         from touch_click import CLICK_SOURCES
         if self.remap.gesture:return None if self.remap.gesture&8 else 16+(self.remap.gesture&7)
         selected=[i for i,v in enumerate(self.remap.inputs) if v.get()]
-        return CLICK_SOURCES.get(BUTTONS[selected[0]],INDEX.get(BUTTONS[selected[0]])) if len(selected)==1 else None
+        if len(selected)!=1:return None
+        name=BUTTONS[selected[0]]
+        return SPECIAL_SOURCES.get(name,CLICK_SOURCES.get(name,INDEX.get(name)))
+    @staticmethod
+    def supports_source(plan,source):
+        return source is not None and source not in plan.blocked and (
+            source<len(TARGETS) or source in plan.swipes or source in plan.clicks or source in plan.specials
+        )
     def worker(self):return getattr(getattr(self.app,'xbox',None),'worker',None)
     def available(self):
         xbox=getattr(self.app,'xbox',None);w=self.worker()
@@ -108,7 +115,7 @@ class SourceTurboPanel:
         view=(active,source,config,toggles,holding,plan,reason)
         if not force and view==self.last_view:return
         self.last_view=view
-        ready=active and source is not None and source not in plan.blocked and (source<16 or source in plan.swipes or source in plan.clicks)
+        ready=active and self.supports_source(plan,source)
         self.state_label.configure(text='' if ready else reason or ('Pico 처리 입력' if active and source in plan.blocked else '버튼 선택 필요'))
         self.toggle.configure(state='normal' if ready else 'disabled')
         self.latch_toggle.configure(state='normal' if ready else 'disabled')
@@ -119,6 +126,11 @@ class SourceTurboPanel:
             from xbox_source_remap import NAMES
             if source<16:
                 target,keep=plan.mappings.get(source,(source,False));name=NAMES[source]
+            elif source in plan.specials:
+                from xbox_source_remap import PS_SOURCE
+                target,keep=plan.specials[source]
+                name='PS' if source==PS_SOURCE else '음소거'
+                keep=keep and source==PS_SOURCE
             elif source in plan.clicks:
                 from touch_click import CLICK_SOURCES
                 target=plan.clicks[source];keep=False
@@ -132,7 +144,7 @@ class SourceTurboPanel:
             text+=' · '+('토글 연타' if source in toggles and source in config[0] else '토글 유지' if source in toggles else '누르는 동안 연타' if source in config[0] else '일반 입력')
             if source in toggles:text+=' · '+('입력 유지 중' if holding else '토글 대기')
         elif active and source in plan.blocked:text='키보드·마우스·자이로 출력은 Pico에서 유지합니다. 이 항목의 PC 터보·토글은 지원하지 않습니다.'
-        elif active:text='패드 버튼 또는 장치에 적용된 한 손가락 스와이프를 선택하세요.'
+        elif active:text='일반 패드 버튼을 선택하거나 특수 버튼·한 손가락 스와이프에 패드 리맵을 적용하세요.'
         else:text=reason or 'Xbox 360 호환 모드에서만 설정할 수 있습니다.'
         if w and not w.alive:text='Xbox 360 호환 모드를 켜면 터보를 설정할 수 있습니다.'
         self.note.configure(text=text)
@@ -141,7 +153,7 @@ class SourceTurboPanel:
             if callable(record):record('터보·토글 비활성: '+str(source)+' · '+text)
     def editable_source(self):
         w=self.worker();source=self.source();plan=getattr(w,'source_plan',None)
-        if not self.available() or plan is None or source is None or source in plan.blocked or source>=16 and source not in plan.swipes and source not in plan.clicks:return None
+        if not self.available() or plan is None or not self.supports_source(plan,source):return None
         return w,source
     def change(self):
         selection=self.editable_source()

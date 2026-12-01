@@ -15,6 +15,7 @@ class RecoveryPriorityTests(unittest.TestCase):
         from xbox_input import XboxInput
         worker=XboxInput();worker.run_error='disconnected'
         self.app.xbox=NS(worker=worker,busy=False)
+        self.app.disconnected_paths={b'a'}
         self.app.studio_window.discover=Mock()
         with patch('task_exclusion.device_work_active',return_value=False),patch('task_exclusion.management_busy',return_value=False),patch('remap_ui.device_operation') as io:
             tick(self.app,100)

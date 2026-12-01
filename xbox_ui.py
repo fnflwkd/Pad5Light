@@ -77,7 +77,12 @@ class XboxUI:
             self.tools_body.pack(fill='x');self.tools_toggle.configure(text='▾ 보조 도구 · 문제가 있을 때')
 
     def submit(self,kind,fn):
+        output_gate=getattr(self.app,'output_management_reason',None)
+        if callable(output_gate) and not kind.startswith('close_'):
+            reason=output_gate()
+            if reason:self.start_requested=False;self.worker.status=reason;return
         if self.busy:return
+        if not kind.startswith('close_') and (self.app.closing or self.worker.alive):return
         from task_exclusion import recovery_busy
         if recovery_busy(self.app) and not kind.startswith('close_'):
             self.start_requested=False;self.worker.status='연결 복구 완료 후 다시 시도하세요.';return
@@ -86,7 +91,8 @@ class XboxUI:
         if kind in DRIVER_MUTATIONS and device_work_active(self.app):
             self.jobs.put((kind,None,RuntimeError('배터리·프로필·리맵 작업 완료를 기다리고 오디오·입력 테스트를 정지한 뒤 드라이버 작업을 실행하세요.')));return
         try:
-            if kind in DRIVER_MUTATIONS and hasattr(self.app,'shortcut'):self.app.shortcut.stop()
+            if kind in DRIVER_MUTATIONS and hasattr(self.app,'shortcut') and self.app.shortcut.stop() is False:
+                raise RuntimeError('음소거 단축키 정리 후 다시 시도하세요.')
         except Exception as exc:
             self.jobs.put((kind,None,RuntimeError('입력 감시 종료 실패: '+str(exc))));return
         def work():
@@ -104,15 +110,19 @@ class XboxUI:
         if not 0<=index<len(panel.paths):
             self.worker.status='선택된 Pico가 없습니다. 연결 확인·설정 읽기로 장치를 먼저 선택하세요.'
             return
+        path=panel.paths[index]
+        if (getattr(self.worker,'input_lost',False) is True and self.worker.path==path
+                or path in getattr(self.app,'disconnected_paths',())):
+            self.worker.status='연결 복구와 설정 조회 후 Xbox를 켜 주세요.';return
         from device_read_state import blocked
         if blocked(self.app):
             self.worker.status=self.app.unsupported_remap[1];return
         from xbox_remap_session import pending
-        if pending(panel.paths[index]):
+        if pending(path):
             self.worker.status='이전 리맵 복구가 남아 있습니다. Xbox 문제 해결에서 복원하거나 현재 설정 유지로 정리하세요.'
             return
         self.start_requested=True
-        self.pending_path=panel.paths[index] if 0<=index<len(panel.paths) else None;self.worker.status='드라이버 확인 중'
+        self.pending_path=path;self.worker.status='드라이버 확인 중'
         self.submit('probe',self.probe_vigem)
     def prepare_driver(self):
         if self.busy or self.worker.alive or self.app.closing:return
@@ -188,21 +198,35 @@ class XboxUI:
             return code
         self.submit('hide_uninstall',remove)
     def begin(self):
+        output_gate=getattr(self.app,'output_management_reason',None)
+        if callable(output_gate) and output_gate():
+            self.start_requested=False;self.worker.status=output_gate();return
         from task_exclusion import recovery_busy
         if recovery_busy(self.app):self.start_requested=False;self.worker.status='연결 복구로 Xbox 시작을 취소했습니다.';return
         panel=self.app.studio_window;index=panel.device.current()
         if self.app.closing or panel.busy or self.app.remap_panel.busy or not 0<=index<len(panel.paths) or panel.paths[index]!=self.pending_path:
+            self.start_requested=False
             self.worker.status='장치 선택이 바뀌었습니다. 다시 켜 주세요.';return
+        if (getattr(self.worker,'input_lost',False) is True and self.worker.path==self.pending_path
+                or self.pending_path in getattr(self.app,'disconnected_paths',())):
+            self.start_requested=False;self.worker.status='연결 복구와 설정 조회 후 Xbox를 켜 주세요.';return
         self.start_requested=False
-        self.worker.use_hidhide=True
         if self.app.remap_panel.stop_preview() is False:
             self.start_requested=False;self.record('입력 테스트 정리 후 다시 시도하세요.');return
-        self.app.shortcut.stop()
+        if self.app.shortcut.stop() is False:
+            self.worker.status='음소거 단축키 정리 후 다시 시도하세요.';return
+        self.shortcut_restore_path=self.pending_path
+        # Standalone DS5 keeps its clean-stop observers. In the unified app,
+        # whole stop or another output intent retires these deferred callbacks.
+        self.session_output_intent=getattr(self.app,'intent_generation',None)
+        self.worker.use_hidhide=True
         try:
             self.worker.start(self.pending_path);self.close_on_running=True
         except Exception as exc:self.worker.status='Xbox 작업 시작 실패: '+str(exc)
     def disable(self):
         requested=getattr(self,'start_requested',False)
+        if self.worker.alive and self.worker.phase=='running':
+            self.slot_match_xbox_path=self.worker.path
         self.worker.stop()
         if requested:
             self.start_requested=False;self.worker.status='시작 취소 요청 · 진행 작업 완료를 기다립니다.'
@@ -231,12 +255,31 @@ class XboxUI:
                         if kind=='updater_off' or isinstance(error,CleanupError):self.shutdown_update_error=str(error)
                         elif not isinstance(error,DriverCancelled):self.shutdown_other_error=str(error)
                     continue
+                output_gate=getattr(self.app,'output_management_reason',None)
+                output_reason=output_gate() if callable(output_gate) else ''
+                if output_reason and kind in ('probe','driver_probe','installed_probe','driver_installed_probe',
+                        'hide_probe','hide_driver_probe','hide_installed_probe','hide_driver_installed_probe',
+                        'install','driver_install','hide_install','hide_driver_install','uninstall','hide_uninstall',
+                        'updater_policy_probe'):
+                    # A completed worker still reports its result/reboot need,
+                    # but a retired output route must not open a new consent
+                    # dialog, enqueue a follow-up probe or start the Xbox path.
+                    if kind in ('install','driver_install','hide_install','hide_driver_install','uninstall','hide_uninstall') and value==3010:
+                        self.driver_reboot=True
+                    self.start_requested=False
+                    detail=str(error) if error else str(value)
+                    self.worker.status=output_reason+' · 이전 작업 결과: '+detail
+                    if getattr(self,'driver_reboot',False):self.worker.status+=' · Windows 재부팅 필요'
+                    self.record(self.worker.status);continue
                 if kind in ('probe','installed_probe','hide_probe','hide_installed_probe','install','hide_install') and not getattr(self,'start_requested',True):
                     self.worker.status='Xbox 시작 취소 완료' if not error else '시작 취소 · 작업 결과: '+str(error)
                     self.record(self.worker.status);continue
                 if kind in ('trouble_fix','trouble_restore') and isinstance(error,hidhide.CorruptJournal):
                     window=getattr(self,'trouble_window',None)
                     if window is not None:window.failed(error)
+                    if output_reason:
+                        self.worker.status=output_reason+' · 복구 기록 오류 보존: '+str(error)
+                        self.record(self.worker.status);continue
                     if messagebox.askyesno('손상된 복구 기록',str(error)+'\n\n손상 기록을 별도 파일로 보존할까요? 지금 장치나 서비스 상태는 바꾸지 않습니다. Watchdog 서비스와 기존 기록은 변경하지 않습니다. 기존 장치 숨김 목록은 HidHide 설정에서 확인해야 합니다.',parent=self.app.root,default=messagebox.NO):
                         self.submit('trouble_archive',self.archive_corrupt)
                     else:self.worker.status=str(error)
@@ -270,12 +313,15 @@ class XboxUI:
                         messagebox.showinfo('복구 기록 보존',self.worker.status,parent=self.app.root)
                         if window is not None:window.result(dict(service=None,action=None,text=self.worker.status))
                     elif kind=='trouble_probe':
+                        if getattr(self.worker,'device_cleanup_pending',False) is True:
+                            value=dict(value,action='restore',text=value['text']+'\n이전 Xbox 장치 연결 종료가 미확인입니다. 보존한 연결의 정리를 재시도하세요.')
                         self.record(value['text']);self.worker.status='Xbox 진단 완료'
                         if window is not None:window.result(value)
                     else:
                         if kind in ('trouble_restore','trouble_keep_current'):
                             self.worker.run_error=None
-                            self.worker.clear_cleanup_kinds({'rumble','device','remap'} if kind=='trouble_keep_current' else {'rumble','device'})
+                            # Archiving a remap lease does not confirm HID close or motor zero.
+                            if kind=='trouble_keep_current':self.worker.clear_cleanup_kinds({'remap'})
                             if kind=='trouble_keep_current':self.record(str(value))
                             self.refresh_after_recovery=True
                         from xbox_troubleshoot import diagnose
@@ -335,21 +381,49 @@ class XboxUI:
             self.operation_started=None
             if not self.worker.alive:self.start_requested=False
         panel=self.app.studio_window;index=panel.device.current()
+        worker_path=getattr(self.worker,'path',None)
+        selected=panel.paths[index] if 0<=index<len(panel.paths) else None
+        input_lost=not self.worker.alive and getattr(self.worker,'input_lost',False) is True
+        if input_lost:
+            self.worker.input_lost=False
+            if not self.app.closing and worker_path is not None:
+                from device_read_state import disconnected
+                disconnected(self.app,worker_path)
         failed=not self.worker.alive and (getattr(self.worker,'cleanup_error',None) or getattr(self.worker,'run_error',None))
         failure_key=(id(getattr(self.worker,'stop_event',None)),str(failed)) if failed else None
         if failed and getattr(self,'invalidated_failure',None)!=failure_key:
             self.invalidated_failure=failure_key
             remap=getattr(self.app,'remap_panel',None)
-            if remap is not None:
+            remap_cleanup_failed=any(getattr(e,'kind',None)=='remap' for e in getattr(self.worker,'cleanup_errors',()))
+            if remap is not None and not input_lost and worker_path is not None and worker_path==selected and remap_cleanup_failed:
                 remap.invalidate_snapshot();remap.update_availability(force=True)
                 remap.status.set('Xbox 종료/복구 결과 미확인 · 장치 설정을 다시 읽으세요. '+str(failed))
         elif not failed:self.invalidated_failure=None
+        same_output_intent=(getattr(self,'session_output_intent',None)
+                            ==getattr(self.app,'intent_generation',None))
+        if not self.worker.alive and not self.busy:
+            path=getattr(self,'shortcut_restore_path',None)
+            self.shortcut_restore_path=None
+            from task_exclusion import recovery_busy
+            sync_shortcut=getattr(self.app,'sync_shortcut',None)
+            if (same_output_intent and path is not None and path==selected and not input_lost and not self.worker.cleanup_error
+                    and getattr(panel,'connected',False) is True and not self.app.closing and not recovery_busy(self.app)
+                    and callable(sync_shortcut)):
+                sync_shortcut()
+        if self.worker.alive and self.worker.phase=='running':
+            self.slot_match_xbox_path=worker_path
+        elif not self.worker.alive:
+            lookup_path=getattr(self,'slot_match_xbox_path',None)
+            if lookup_path is not None:
+                refresh_match=getattr(panel,'refresh_slot_match_after_xbox',None)
+                if (not same_output_intent or failed or input_lost or self.app.closing or selected!=lookup_path
+                    or not callable(refresh_match) or refresh_match(lookup_path) is True):
+                    self.slot_match_xbox_path=None
         if self.worker.alive:
-            if not 0<=index<len(panel.paths) or panel.paths[index]!=self.worker.path:self.disable()
+            if selected!=worker_path:
+                if not self.worker.stop_event.is_set():self.disable()
             elif panel.busy or self.app.remap_panel.busy:self.worker.paused.set()
             else:self.worker.paused.clear()
-        turbo=getattr(getattr(self.app,'remap_panel',None),'turbo_panel',None)
-        if turbo is not None:turbo.render()
         self.button.configure(text='Xbox 360 호환 모드 · '+self.worker.mode_label)
         if getattr(self,'close_on_running',False):
             if self.worker.alive and self.worker.phase=='running' and self.worker.updates>0 and not self.worker.stop_event.is_set():
@@ -362,9 +436,11 @@ class XboxUI:
                 self.shown_recovery_error=self.worker.cleanup_error
                 if not self.tools_body.winfo_manager():self.toggle_tools()
             mode={0:'OFF · 일반 진동',1:'Mix · 게임 진동 + 오디오햅틱',2:'Replace · 오디오햅틱만'}.get(getattr(panel,'ah',None),'미확인 · 장치/설정을 조회하세요')
-            self.label.configure(text=self.worker.status+'\nStudio 모드: '+mode)
+            output_gate=getattr(self.app,'output_management_reason',None)
+            output_reason=output_gate() if callable(output_gate) else ''
+            self.label.configure(text=self.worker.status+'\nStudio 모드: '+mode+('\n'+output_reason if output_reason else ''))
             from task_exclusion import recovery_busy
-            managed=self.busy or self.worker.alive or recovery_busy(self.app) or self.app.closing
+            managed=self.busy or self.worker.alive or recovery_busy(self.app) or self.app.closing or bool(output_reason)
             self.on.configure(state='disabled' if managed else 'normal')
             self.off.configure(text='시작 취소' if self.busy and getattr(self,'start_requested',False) else 'Xbox 모드 끄기',state='normal' if self.worker.alive or self.busy and getattr(self,'start_requested',False) else 'disabled')
             self.driver.configure(state='disabled' if managed else 'normal')

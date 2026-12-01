@@ -60,4 +60,50 @@ class PresetCrossTests(unittest.TestCase):
         self.assertEqual(p.rows,rows);self.assertTrue(has_pending_edits(p))
         p.save_preset();self.assertEqual(p.preset_store.load(0)[0],rows)
 
+    def test_full_preset_replaces_unfinished_capture_even_without_selected_button(self):
+        p=self.panel
+        rows=[make_record(1,'×')]*32
+        p.preset_store.save(0,'Full',rows,0xffffffff)
+        p.selected_button=5;p.pending_keyboard=True;p.capture.press('A')
+        with patch('remap_ui.messagebox.askyesno',return_value=True),patch('remap_ui.device_operation') as io:
+            self.assertTrue(p.load_preset())
+            io.assert_not_called()
+        self.assertEqual(p.rows,rows)
+        self.assertFalse(p.pending_keyboard);self.assertFalse(p.capture.down)
+        self.assertEqual(str(p.temporary_button['state']),'normal')
+
+    def test_recovery_during_preset_confirmation_keeps_original_draft(self):
+        p=self.panel;p.save_preset()
+        p.rows[0]=make_record(1,'×');before=list(p.rows)
+        def recover(*args,**kwargs):
+            self.app.recovery_active=True
+            p.invalidate_snapshot()
+            return True
+        with patch('remap_ui.messagebox.askyesno',side_effect=recover):
+            self.assertFalse(p.load_preset())
+        self.assertEqual(p.rows,before)
+
+    def test_temporary_apply_is_cancelled_if_reconnect_replaces_snapshot_during_confirm(self):
+        p=self.panel
+        def reconnect(*args,**kwargs):
+            p.snapshot=replace(p.snapshot)
+            return True
+        with patch('remap_ui.messagebox.askyesno',side_effect=reconnect),patch.object(p,'task') as task:
+            p.apply(temporary=True)
+        task.assert_not_called()
+        self.assertIn('상태가 바뀌었습니다',p.status.get())
+
+    def test_common_apply_observes_xbox_mode_after_confirmation(self):
+        p=self.panel
+        p.snapshot=replace(p.snapshot,profile=dict(index=0,edited=False))
+        p.common_apply.set(True)
+        self.app.features=NS(value={'shortcut':{'enabled':False}})
+        def turn_on_xbox(*args,**kwargs):
+            self.app.xbox=NS(worker=NS(alive=True))
+            return True
+        with patch('remap_ui.messagebox.askyesno',side_effect=turn_on_xbox),patch.object(p,'task',side_effect=lambda fn,**kw:fn()),patch('remap_ui.apply_common_connected') as apply:
+            p.apply()
+        apply.assert_called_once()
+        self.assertTrue(apply.call_args.kwargs['live'])
+
 if __name__=='__main__':unittest.main()

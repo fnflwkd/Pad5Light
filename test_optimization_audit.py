@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock,patch
 import test_xbox_live_settings as worker_fixture
 import test_xbox_source_remap as source_fixture
-from xbox_source_remap import Plan,compile_plan,Unsupported
+from xbox_source_remap import Plan,compile_plan,Unsupported,SPECIAL_SOURCES
 from remapping import make_record
 from dataclasses import replace
 
@@ -26,19 +26,19 @@ class SessionTests(unittest.TestCase):
     setUp=source_fixture.LeaseTests.setUp
     snapshot=source_fixture.SourceTests.snapshot
     def test_supported_retry_clears_stale_reason(self):
-        self.current=self.snapshot([make_record(1<<16,'×')])
+        self.current=self.snapshot([make_record(1<<16,'Touchpad')])
         self.assertIsNone(self.session.begin());self.assertIn('1번 리맵',self.session.reason);self.session.close()
         self.current=self.original;self.assertIsNotNone(self.session.begin());self.assertEqual(self.session.reason,'')
     def test_special_keyboard_does_not_disable_normal_turbo_and_restores(self):
-        for source in (16,17,18):
+        for source,blocked in ((16,SPECIAL_SOURCES['PS']),(17,24),(18,SPECIAL_SOURCES['Mute'])):
             for output,keys in (('Keyboard','A'),('Mouse left','')):
                 self.current=self.snapshot([make_record(1<<4,'×'),make_record(1<<source,output,keys)])
                 original=self.current;plan=self.session.begin()
                 self.assertIsNotNone(plan);self.assertEqual(plan.retained,2)
-                self.assertEqual(self.current.disabled&3,1);self.assertEqual(plan.blocked,frozenset({24}) if source==17 else frozenset())
+                self.assertEqual(self.current.disabled&3,1);self.assertEqual(plan.blocked,frozenset({blocked}))
                 self.session.close();self.assertEqual(self.current,original)
     def test_rejection_identifies_source_row(self):
-        snapshot=self.snapshot([make_record(1<<4,'×'),make_record(1<<16,'×')])
+        snapshot=self.snapshot([make_record(1<<4,'×'),make_record(1<<16,'Touchpad')])
         with self.assertRaisesRegex(Unsupported,'2번 리맵.*PS'):compile_plan(snapshot)
 
 

@@ -27,8 +27,14 @@ class KeyboardPreviewTests(unittest.TestCase):
         data=bytes(Header(1,len(data),123,0))+bytes(Key(76,0,0,101,0,0));p.proc(1,0xff,0,1)
         self.assertEqual(received,['NUM5','NUM5']);self.assertFalse(p.error)
     def test_stop_unregisters_and_restores_window(self):
-        p=KeyboardPreview();p.old=123;p.hwnd=456;p.held.add(1)
+        p=KeyboardPreview();p.old=123;p.hwnd=456;p.held.add(1);p.registered=True
         p.user=SimpleNamespace(RegisterRawInputDevices=Mock(return_value=True),SetWindowLongPtrW=Mock())
         p.stop();p.stop()
         p.user.RegisterRawInputDevices.assert_called_once();p.user.SetWindowLongPtrW.assert_called_once_with(456,-4,123)
         self.assertIsNone(p.old);self.assertFalse(p.held)
+    def test_wndproc_cleanup_does_not_remove_a_registration_we_never_owned(self):
+        p=KeyboardPreview();p.old=123;p.hwnd=456
+        p.user=SimpleNamespace(RegisterRawInputDevices=Mock(),SetWindowLongPtrW=Mock())
+        self.assertTrue(p.stop())
+        p.user.RegisterRawInputDevices.assert_not_called()
+        p.user.SetWindowLongPtrW.assert_called_once_with(456,-4,123)

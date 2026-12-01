@@ -14,6 +14,9 @@ class StudioWindow:
     def __init__(self,app,parent=None,auto_read=True,controls_parent=None,profile_parent=None):
         self.app=app; self.busy=False; self.slots=[]; self.paths=[]; self.queue=queue.Queue(); self.connected=False; self.intensity_known=False; self.generation=0; self.poll_id=None; self.edit_id=None; self.startup_id=None; self.confirmed={};self.profile=None;self.ah=None;self.cancelled=threading.Event()
         self.embedded=parent is not None
+        self.slot_match=None
+        self.slot_match_path=None
+        self.slot_match_kind='previous'
         if self.embedded:
             self.win=ttk.Frame(parent);self.win.pack(fill='both',expand=True)
         else:
@@ -35,10 +38,10 @@ class StudioWindow:
         self.refresh=ttk.Button(dr,text=msg('연결 확인·설정 읽기','Read device'),command=getattr(app,'refresh_device',self.discover));self.refresh.pack(side='left',padx=(6,0))
         from connection_recovery import request as recover_connection
         self.recover=ttk.Button(dr,text=msg('연결 복구','Recover connection'),command=lambda:recover_connection(app));self.recover.pack(side='left',padx=(6,0))
-        help_icon(dr,msg('입력이나 설정 화면이 응답하지 않을 때 사용하세요. 오디오·Xbox·입력 테스트를 정지하고 임시 리맵 복원 후 현재 Studio 슬롯의 마지막 저장 상태를 다시 불러옵니다. 미적용 편집은 취소하며 저장된 프로필·프리셋은 지우지 않습니다. 완료 후 오디오와 Xbox는 직접 시작하세요. 작업 중에도 복구 요청을 받으며, USB가 빠져 있으면 재연결을 기다립니다. 시간 초과 시 로딩 대신 사유를 표시합니다.','Stop audio, Xbox and input testing, restore temporary mappings and reload the current saved Studio slot. Unsaved edits are discarded; saved profiles and presets are preserved. Start audio and Xbox manually afterwards. A pending request waits for device reconnection. Timeouts show a reason instead of endless loading.'))
-        if profile_parent is None:self.loaded_label=note(msg('현재 적용 프로필 · 미확인','Active profile · unconfirmed'),(10,6))
+        help_icon(dr,msg('입력이나 설정 화면이 응답하지 않을 때 사용하세요. 오디오·Xbox·입력 테스트를 정지하고 임시 리맵을 복원합니다. 연결된 Studio 저장 슬롯이 있으면 저장본을 불러오고, 슬롯이 없으면 현재 설정을 다시 읽습니다. 미적용 편집은 취소하며 저장된 프로필·프리셋은 지우지 않습니다. 완료 후 오디오와 Xbox는 직접 시작하세요. 작업 중에도 복구 요청을 받으며, USB가 빠져 있으면 재연결을 기다립니다. 시간 초과 시 로딩 대신 사유를 표시합니다.','Stops audio, Xbox and input testing and restores temporary mappings. It reloads the active Studio slot if there is one and reads the current device settings otherwise. Unsaved edits are discarded; saved profiles and presets are preserved. Start audio and Xbox manually afterwards. A pending request waits for device reconnection. Timeouts show a reason.'))
+        if profile_parent is None:self.loaded_label=note(msg('현재 장치 설정 · 조회 전','Current device settings · not read yet'),(10,6))
         else:
-            self.loaded_label=ttk.Label(profile_parent,text=msg('현재 적용 프로필 · 미확인','Active profile · unconfirmed'),style='Muted.TLabel');self.loaded_label.pack(side='left',anchor='w')
+            self.loaded_label=ttk.Label(profile_parent,text=msg('현재 장치 설정 · 조회 전','Current device settings · not read yet'),style='Muted.TLabel');self.loaded_label.pack(side='left',anchor='w')
         row=ttk.Frame(controls);row.pack(side='left' if controls_parent is not None else 'top',fill='x',padx=4)
         self.choice=ttk.Combobox(row,state='disabled',width=22);self.choice.pack(side='left',fill='x',expand=True)
         self.apply=ttk.Button(row,text=msg('프로필 불러오기','Load profile'),command=getattr(app,'load_device_profile',self.activate),state='disabled');self.apply.pack(side='left',padx=(6,0))
@@ -119,18 +122,75 @@ class StudioWindow:
         inline=getattr(self,'settings_dialog',None)
         if inline:inline.update_profile(profile)
         if profile is None:
-            self.loaded_label.configure(text=msg('현재 적용 프로필 확인 불가 · 직접 선택하세요.','Current slot unavailable · select manually.'));return
-        idx=profile['index'];name=profile['name']
-        if idx is None:
-            text=msg('현재 장치 설정 · 슬롯 이름 미확인','Current device settings · slot name unknown')
-            if name:text+=' · '+name
-            if profile['edited']:text+=msg(' (수정됨)',' (edited)')
-        else:
-            text=msg('현재 적용 프로필: ','Current slot: ')+f'{idx+1:02d} · '+(name or msg('이름 없음','Unnamed'))
-            if profile['edited']:text+=msg(' (수정됨)',' (edited)')
+            self.clear_slot_match()
+        elif profile['index'] is not None:
+            self.clear_slot_match()
+            idx=profile['index']
             if 0<=idx<len(self.slots) and self.slots[idx].state=='saved':self.choice.current(idx)
-            elif idx>=10:text+=msg(' · 1~10 목록 밖',' · outside slots 1–10')
-        self.loaded_label.configure(text=text)
+        self.loaded_label.configure(text=self.profile_caption(profile))
+    def current_path(self):
+        index=self.device.current()
+        return self.paths[index] if 0<=index<len(self.paths) else None
+    def profile_caption(self,profile):
+        if profile is None:
+            return msg('현재 장치 설정 조회 실패 · 다시 읽으세요.','Current device settings unavailable · read again.')
+        idx,name=profile.get('index'),profile.get('name','')
+        if idx is not None:
+            text=msg('현재 적용 프로필: ','Current slot: ')+f'{idx+1:02d} · '+(name or msg('이름 없음','Unnamed'))
+            if idx>=10:text+=msg(' · 1~10 목록 밖',' · outside slots 1–10')
+        elif self.slot_match is not None and self.slot_match_path==self.current_path():
+            slot=self.slot_match
+            names={
+                'current':('현재 설정과 일치하는 슬롯: ','Slot matching current settings: '),
+                'base':('임시 리맵 적용 전 일치 슬롯: ','Slot matching settings before temporary remap: '),
+                'previous':('최근 확인한 일치 슬롯: ','Last matching slot: '),
+            }
+            text=msg(*names[self.slot_match_kind])+f'{slot.index+1:02d} · '+(slot.name or msg('이름 없음','Unnamed'))
+        else:
+            text=msg('현재 장치 설정 사용 중 · 슬롯 번호 미확인','Using current device settings · slot number unavailable')
+            if name:text+=' · '+name
+        if profile.get('edited'):text+=msg(' (수정됨)',' (edited)')
+        return text
+    def clear_slot_match(self):
+        if self.slot_match is None:return
+        self.slot_match=None
+        self.slot_match_path=None
+        self.slot_match_kind='previous'
+        self.loaded_label.configure(text=self.profile_caption(self.profile))
+    def mark_previous_slot_match(self):
+        if self.slot_match is None:return
+        self.slot_match_kind='previous'
+        self.loaded_label.configure(text=self.profile_caption(self.profile))
+    def set_slot_match(self,path,match):
+        from studio_slot_match import SlotMatch
+        if path!=self.current_path():return
+        if self.profile is not None and self.profile.get('index') is not None:return
+        if isinstance(match,SlotMatch):
+            self.slot_match,self.slot_match_path=match,path
+            self.slot_match_kind='base' if match.temporary_base else 'current'
+            self.loaded_label.configure(text=self.profile_caption(self.profile))
+        else:self.mark_previous_slot_match()
+    def query_slot_match(self,path):
+        try:return self.io(path,action='match_slot')
+        except (OSError,ValueError,RuntimeError) as exc:
+            from remap_diagnostics import log
+            log('Studio 슬롯 비교 보류 · '+str(exc))
+            return None
+    def refresh_slot_match_after_xbox(self,path):
+        """One silent comparison after a clean stop; do not reload other settings."""
+        from task_exclusion import management_busy
+        if getattr(self.app,'closing',False) or self.app.engine is not None or path!=self.current_path():
+            return True
+        remap=getattr(self.app,'remap_panel',None)
+        if self.busy or getattr(remap,'busy',False) or management_busy(self.app):
+            return False
+        if not self.connected or self.profile is None or self.profile.get('index') is not None:
+            return True
+        if self.slot_match_path==path and self.slot_match_kind=='current':
+            return True
+        if getattr(remap,'preview_timer',None) is not None:return True
+        self.task('slot_lookup',lambda:(path,self.query_slot_match(path)),readonly=True)
+        return True
     def sync_remap_profile(self,profile):
         # Reuse the verified macro snapshot; no extra idle device queries.
         previous=self.profile
@@ -160,14 +220,16 @@ class StudioWindow:
         if self.startup_id:self.win.after_cancel(self.startup_id)
         if self.poll_id:self.win.after_cancel(self.poll_id)
         self.win.destroy()
-    def invalidate(self,event=None):
+    def invalidate(self,event=None,*,keep_slot_match=False):
         self.query_profile_hint=None
+        if keep_slot_match:self.slot_match_kind='previous'
+        else:self.clear_slot_match()
         self.cancel_pending();self.confirmed.clear();self.profile=None;self.ah=None
         inline=getattr(self,'settings_dialog',None)
         if inline and inline.embedded:
             inline.invalidate()
         if hasattr(self.app,"shortcut"):self.app.shortcut.stop()
-        self.loaded_label.configure(text=msg('현재 적용 프로필 · 미확인','Current slot · unconfirmed'))
+        self.loaded_label.configure(text=msg('현재 장치 설정 · 재조회 필요','Current device settings · refresh required'))
         for e in self.extra.values():
             e['known']=False;e['number'].configure(text='—')
             for w in ('scale','read','apply'):e[w].configure(state='disabled')
@@ -189,6 +251,8 @@ class StudioWindow:
             self.status.set(msg('리매핑 작업 완료 후 진행하세요.','Wait for the remapping operation.'));return
         if hasattr(self.app,'remap_panel') and self.app.remap_panel.stop_preview() is False:
             self.status.set('입력 테스트 정리 후 다시 시도하세요.');return
+        if kind=='activate':self.clear_slot_match()
+        elif not readonly:self.mark_previous_slot_match()
         if hasattr(self.app,'xbox'):self.app.xbox.pause()
         self.cancel_edit()
         self.generation+=1
@@ -214,6 +278,12 @@ class StudioWindow:
         if self.poll_id is None:self.poll_id=self.win.after(100,self.poll)
     def discover(self,*,restore=True,preferred_path=None):
         if self.busy or getattr(getattr(self.app,'remap_panel',None),'busy',False):return
+        # Explicit discovery can retry a retained observer handle. Other reads
+        # and writes remain gated; an ordinary live shortcut is unchanged.
+        shortcut=getattr(self.app,'shortcut',None)
+        if not getattr(self.app,'closing',False) and getattr(shortcut,'device_cleanup_pending',False) is True:
+            if shortcut.stop() is False:
+                self.status.set(msg('음소거 단축키 장치 정리 후 다시 시도하세요.','Retry after mute shortcut input cleanup.'));return
         from task_exclusion import management_busy
         if getattr(self.app,'closing',False) or management_busy(self.app,readonly=True):
             self.status.set('Xbox 시작·종료 또는 관리 작업이 끝난 뒤 조회하세요.');return
@@ -221,56 +291,85 @@ class StudioWindow:
         if preview is not None and preview.stop_preview() is False:
             self.status.set('입력 테스트 정리 후 다시 시도하세요.');return
         if self.app.engine is not None:self.app.stop()
-        self.invalidate()
+        path=self.current_path()
+        keep_match=(restore and self.connected and path is not None and self.slot_match_path==path
+                    and preferred_path in (None,path) and path not in getattr(self.app,'disconnected_paths',()))
+        self.invalidate(keep_slot_match=keep_match)
         self.recovery_warning=None
+        if restore and preferred_path is None:preferred_path=getattr(self.app,'reconnect_path',None)
         if not restore:
             self.task('recovered_devices',lambda:(preferred_path,devices()),readonly=True)
             return
+        lost_paths=tuple(getattr(self.app,'disconnected_paths',()))
         def query():
             worker=getattr(getattr(self.app,'xbox',None),'worker',None)
             if not getattr(worker,'alive',False):
+                from connection_recovery import release_retained_outputs
+                release_retained_outputs(worker)
                 # Explicit refresh is also the recovery entry point after a
                 # disconnected shutdown. Restore only our journals.
-                from xbox_backend import recover_pending
+                from xbox_backend import pending_cleanup,recover_pending
                 import hidhide
                 warnings=[]
-                try:recover_pending()
-                except Exception as exc:warnings.append(str(exc))
                 try:
+                    if pending_cleanup():recover_pending()
                     if hidhide.pending(hidhide.journal_path()) or hidhide.pending(hidhide.access_path()):hidhide.recover_all()
                 except Exception as exc:warnings.append(str(exc))
                 rows=devices()
-                if rows:
-                    from xbox_remap_session import pending,recover_all
+                paths=[r['path'] for r in rows]
+                from temporary_remap import recover_previous,release
+                # End confirmed disconnected sessions only after the old Xbox
+                # and settings owners have stopped. Keep journals if absent.
+                for path in lost_paths:release(path)
+                targets=paths if preferred_path is None else [p for p in paths if p==preferred_path]
+                if targets:
+                    from xbox_remap_session import pending,recover,recover_all
                     try:
-                        if pending():recover_all(connected_only=True,preserve_current=True)
+                        if preferred_path is not None:
+                            if pending(preferred_path):recover(preferred_path,preserve_current=True)
+                        elif pending():recover_all(connected_only=True,preserve_current=True,connected_paths=paths)
                     except Exception as exc:warnings.append(str(exc))
                     # Only prior-run temporary edits; never undo this session's
                     # active temporary settings or an uncertain flash save.
-                    from temporary_remap import recover_previous
-                    warnings.extend(recover_previous([r['path'] for r in rows]))
-                    if worker and not warnings:
-                        worker.clear_cleanup_kinds({'remap','hide','access','backend','rumble','device'})
+                    warnings.extend(recover_previous(targets))
+                    if worker and getattr(worker,'path',None) in (None,*targets) and not warnings:
+                        worker.clear_cleanup_kinds({'remap','hide','access','backend'})
                 self.recovery_warning=' · '.join(warnings) or None
                 return rows
             return devices()
-        self.task('devices',query,readonly=True)
+        if preferred_path is None:self.task('devices',query,readonly=True)
+        else:self.task('recovered_devices',lambda:(preferred_path,query()),readonly=True)
     def target_changed(self,event=None):
         if hasattr(self.app,'shared_read_pending'):self.app.shared_read_pending=True
         # Selecting a new HID target revokes the old engine's run intent too.
         # Read-only discovery may continue after cancellation; it never restarts audio.
         if self.app.engine is not None:self.app.stop()
-        self.invalidate();self.read()
+        path=selected_path(self.app)
+        lost=path is not None and path in getattr(self.app,'disconnected_paths',())
+        self.app.reconnect_path=path if lost else None
+        self.invalidate()
+        worker=getattr(getattr(self.app,'xbox',None),'worker',None)
+        if getattr(worker,'alive',False) is True and worker.path!=path:
+            retry_device_read(self.app);return
+        if lost:self.discover(preferred_path=path)
+        else:self.read()
     def read(self):
         i=self.device.current()
         if 0<=i<len(self.paths):
             self.query_profile_hint=None
             path=self.paths[i];generation=self.generation+1
+            if self.slot_match_path!=path:self.clear_slot_match()
+            else:self.mark_previous_slot_match()
+            worker=getattr(getattr(self.app,'xbox',None),'worker',None)
+            allow_match=self.app.engine is None and getattr(worker,'alive',False) is not True
             def first():
                 try:profile=self.io(path,action='read_profile')
                 except Exception:profile=None
                 self.queue.put((generation,'profile_hint',profile,None))
-                return self.io(path)
+                slots=self.io(path)
+                if allow_match and profile is not None and profile['index'] is None and any(slot.state!='unavailable' for slot in slots):
+                    self.queue.put((generation,'slot_match',(path,self.query_slot_match(path)),None))
+                return slots
             self.task('slots',first,readonly=True)
     def read_intensity(self):
         d=self.device.current()
@@ -303,10 +402,12 @@ class StudioWindow:
         try:
             while True:
                 generation,kind,result,error=self.queue.get_nowait()
-                if kind!='profile_hint':break
+                if kind not in ('profile_hint','slot_match'):break
                 if generation==self.generation:
-                    self.query_profile_hint=result
-                    self.show_profile(result)
+                    if kind=='slot_match':self.set_slot_match(*result)
+                    else:
+                        self.query_profile_hint=result
+                        self.show_profile(result)
         except queue.Empty:pass
         else:
             if generation!=self.generation:
@@ -319,7 +420,10 @@ class StudioWindow:
                 if kind=='extension':self.extension_done(None,'작업 취소 · 다시 설정을 읽으세요.')
                 self.strength_state();return
             self.busy=False;self.refresh.configure(state='normal');self.device.configure(state='readonly')
-            if error:
+            if error and kind=='slot_lookup':
+                self.mark_previous_slot_match()
+                self.status.set(msg('슬롯 비교 미완료','Slot comparison did not complete'))
+            elif error:
                 from firmware_compat import terminal
                 if terminal(error):
                     from device_read_state import unsupported
@@ -332,6 +436,9 @@ class StudioWindow:
                 self.status.set(msg('실패/결과 미확인: ','Failed / outcome unconfirmed: ')+error)
                 if kind=='extension':self.extension_done(None,error)
             elif kind=='extension':self.extension_done(result,None)
+            elif kind=='slot_lookup':
+                self.set_slot_match(*result)
+                self.status.set(msg('현재 슬롯 표시 확인 완료','Slot display refreshed'))
             elif kind in ('devices','recovered_devices'):
                 previous_index=self.device.current()
                 previous_path=self.paths[previous_index] if 0<=previous_index<len(self.paths) else None
@@ -374,16 +481,15 @@ class StudioWindow:
                     self.confirmed[key]=round(value,2) if key=='gain' else value
                     if key=='intensity':self.intensity_known=True;self.intensity_value.set(value)
                     else:self.extra[key]['known']=True;self.extra[key]['value'].set(value)
-                self.show_profile(self.profile)
-                if profile is None and hint is not None:
-                    self.loaded_label.configure(text='마지막 조회 프로필: '+hint.get('name','')+' · 재확인 대기')
+                if profile is None and hint and hint.get('name'):
+                    self.loaded_label.configure(text=msg('마지막 조회 프로필: ','Last read profile: ')+hint['name']+msg(' · 재확인 대기',' · awaiting confirmation'))
                 if self.profile is None:retry_device_read(self.app)
                 from firmware_compat import terminal
                 if terminal(getattr(self,'recovery_warning','')):
                     from device_read_state import unsupported
                     unsupported(self.app,self.recovery_warning)
                 worker=getattr(getattr(self.app,'xbox',None),'worker',None)
-                if worker and not worker.alive and self.connected and self.profile is not None and not getattr(self,'recovery_warning',None):
+                if worker and not worker.alive and getattr(worker,'path',None) in (None,selected_path(self.app)) and self.connected and self.profile is not None and not getattr(self,'recovery_warning',None):
                     worker.run_error=None;worker.clear_cleanup_kinds(set())
                 self.choice.configure(state='readonly' if self.slots else 'disabled');self.selection()
                 self.status.set(msg('강도 준비 완료 · 슬라이더에서 손을 놓으면 적용됩니다.','Strength controls ready. Release a slider to apply.') if not errors else msg('일부 강도 조회 실패 · 새로고침으로 재시도: ','Some controls unavailable; refresh to retry: ')+', '.join(errors))

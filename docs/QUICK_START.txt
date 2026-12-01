@@ -1,0 +1,18 @@
+Pad5Light 1.4.0 Beta
+
+베타 버전입니다. 장치별 실기 호환성과 진동 품질은 검증 중입니다.
+Beta release: hardware compatibility and haptic quality are still being validated.
+
+ZIP 전체를 풀고 Pad5Light.exe 실행 → 출력/장치/오디오 선택 → 시작.
+Extract the full ZIP, run Pad5Light.exe, select output/device/audio, then Start.
+전체 정지 / Esc로 중단. Use Stop all / Esc to stop.
+_internal 및 동봉 파일을 보존하세요. Keep all accompanying files.
+Xbox 호환 모드의 추가 드라이버 설치는 프로그램 안내를 따르세요.
+Follow the in-app additional-driver prompts for Xbox compatibility mode.
+
+설명서 / Guides: https://github.com/fnflwkd/Pad5Light
+오프라인 설명서는 Pad5Light-source.zip 안에 있습니다:
+Offline guides are in Pad5Light-source.zip:
+- docs/USER_GUIDE_KO.md / docs/USER_GUIDE_EN.md
+- Studio 설정값과 설정법 / Studio settings: SETUP_KO.md / SETUP.md
+- 업데이트 / Release notes: CHANGELOG.md / CHANGELOG_EN.md

@@ -38,4 +38,15 @@ class TemporaryTests(unittest.TestCase):
         self.assertFalse(temp.pending());self.device.bad_write=False
         self.assertEqual(temp.restore(self.client,self.path),original)
 
+    def test_failed_rollback_is_recoverable_by_background_read_or_shutdown(self):
+        original=self.client.read()
+        with patch.object(self.client,'apply',side_effect=OSError('disconnected')),patch.object(self.client,'read',side_effect=OSError('still absent')):
+            with self.assertRaisesRegex(RuntimeError,'복구 기록 보존'):self.apply(original,'×')
+        self.assertTrue(temp.previous_pending(self.path))
+        self.assertTrue(temp.owned_pending())
+        with patch.object(temp,'device_operation',side_effect=lambda path,fn:fn(self.client)):
+            self.assertEqual(temp.recover_previous([self.path]),[])
+        self.assertEqual(self.client.read(),original)
+        self.assertFalse(temp.owned_pending());self.assertFalse(temp.previous_pending(self.path))
+
 if __name__=='__main__':unittest.main()

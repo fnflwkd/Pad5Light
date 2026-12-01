@@ -24,7 +24,7 @@ class BindingTests(unittest.TestCase):
         fn.assert_not_called()
     def test_rechecks_binding_on_owner_thread(self):
         w=self.worker();app=NS(xbox=NS(worker=w),closing=False);fn=Mock();ticket=bind(app)
-        def submit(worker,checked):w.stop_event.set();return checked()
+        def submit(worker,checked,**kwargs):w.stop_event.set();return checked()
         w.settings_jobs.submit=submit
         with self.assertRaises(RuntimeError):run(app,fn,ticket)
         fn.assert_not_called()
@@ -77,8 +77,17 @@ class PSLayoutTests(unittest.TestCase):
 class DisplayTests(unittest.TestCase):
     def test_failed_cleanup_revokes_snapshot_only_once(self):
         u=xbox_fixture.StandaloneDriverTests.make_ui(self);p=Mock();u.app.remap_panel=p
-        u.worker.run_error='disconnected';u.tick();u.tick()
+        from xbox_input import CleanupIssue
+        u.worker.path=b'a';u.app.studio_window.paths=[b'a'];u.app.studio_window.device.current=lambda:0
+        u.worker.set_cleanup_errors([CleanupIssue('remap','restore failed')]);u.tick();u.tick()
         p.invalidate_snapshot.assert_called_once();p.update_availability.assert_called_once_with(force=True)
+    def test_other_device_disconnect_cannot_revoke_current_editor(self):
+        u=xbox_fixture.StandaloneDriverTests.make_ui(self);p=Mock();u.app.remap_panel=p
+        u.app.studio_window.paths=[b'current'];u.app.studio_window.device.current=lambda:0
+        u.worker.path=b'old';u.worker.run_error='disconnected';u.worker.input_lost=True
+        u.tick();u.tick()
+        self.assertEqual(u.app.disconnected_paths,{b'old'})
+        p.invalidate_snapshot.assert_not_called()
     def test_clean_off_keeps_confirmed_labels(self):
         u=xbox_fixture.StandaloneDriverTests.make_ui(self);p=Mock();u.app.remap_panel=p;u.tick()
         p.invalidate_snapshot.assert_not_called()

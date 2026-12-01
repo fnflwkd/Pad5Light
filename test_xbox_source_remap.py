@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock,patch
 from pathlib import Path
 from remapping import Snapshot,EMPTY,make_record,make_swipe,BUTTONS
-from xbox_source_remap import compile_plan,Plan,INDEX,Unsupported
+from xbox_source_remap import compile_plan,Plan,INDEX,Unsupported,PS_SOURCE,MUTE_SOURCE
 from xbox_turbo import Turbo,SourceTurboPanel
 from xbox_remap_session import Session
 
@@ -47,6 +47,33 @@ class SourceTests(unittest.TestCase):
     def test_identity_all_buttons(self):
         state=(0xffff,67,93,1,2,-3,-4)
         self.assertEqual(Plan({}).apply(state),state)
+    def test_special_mappings_keep_same_output_independent_of_face_button_turbo(self):
+        records=[make_record(1<<18,'×'),make_record(1<<16,'○')]
+        plan=compile_plan(self.snapshot(records))
+        turbo=Turbo();turbo.configure({INDEX['×']},10)
+        face=(0x1000,0,0,0,0,0,0)
+        both=(0x1400,0,0,0,0,0,0)
+        mute=bytearray(64);mute[0]=1;mute[10]=4
+        self.assertEqual(plan.process(face,turbo,0,(False,False))[0],0x1000)
+        self.assertEqual(plan.process(face,turbo,.075,(False,False))[0],0)
+        self.assertEqual(plan.process(both,turbo,.08,(False,False),mute)[0],0x3000)
+        self.assertEqual(plan.process(both,turbo,.09,(False,False))[0],0x3000)
+        mute[10]=0
+        self.assertEqual(plan.process(both,turbo,.095,(False,False),mute)[0],0x2000)
+    def test_special_toggle_and_keep_guide(self):
+        plan=compile_plan(self.snapshot([make_record(1<<16,'○',replace=False)]))
+        turbo=Turbo();turbo.configure_modes([], [PS_SOURCE], 10)
+        held=(0x400,0,0,0,0,0,0);released=(0,)*7
+        self.assertEqual(plan.process(released,turbo,0,(False,False))[0],0)
+        self.assertEqual(plan.process(held,turbo,.1,(False,False))[0],0x2400)
+        self.assertEqual(plan.process(released,turbo,.2,(False,False))[0],0x2000)
+        self.assertEqual(plan.process(held,turbo,.3,(False,False))[0],0x400)
+    def test_special_remap_respects_ps_shortcut_and_gyro_conflicts(self):
+        snapshot=self.snapshot([make_record(1<<16,'×')])
+        with self.assertRaisesRegex(Unsupported,'PS 단축키'):
+            compile_plan(replace(snapshot,ps_shortcut=1))
+        with self.assertRaisesRegex(Unsupported,'자이로'):
+            compile_plan(self.snapshot([make_record(1<<18,'Gyro toggle'),make_record(1<<18,'×')]))
 
 class LeaseTests(unittest.TestCase):
     snapshot=SourceTests.snapshot
@@ -64,6 +91,15 @@ class LeaseTests(unittest.TestCase):
         self.session.begin();self.assertEqual(self.current.disabled,0xffffffff);self.assertTrue(self.session.file.exists())
         self.session.close();self.assertEqual(self.current,self.original);self.assertFalse(self.session.file.exists())
         self.assertTrue(all(cmd==1 and field==0x6c for cmd,field,v in self.writes))
+    def test_special_pad_remaps_transition_and_restore_original_mask(self):
+        records=[make_record(1<<18,'×'),make_record(1<<16,'○'),make_record(1<<23,'Keyboard','A')]
+        original=self.current=self.snapshot(records)
+        plan=self.session.begin()
+        self.assertEqual(set(plan.specials),{PS_SOURCE,MUTE_SOURCE})
+        self.assertEqual(self.current.disabled,0xfffffffb)
+        self.session.close()
+        self.assertEqual(self.current,original)
+        self.assertFalse(self.session.file.exists())
     def test_recover_after_process_loss(self):
         self.session.begin();self.session.release()
         other=Session(b'test',self.client,self.tmp.name);other.acquire()
@@ -119,6 +155,19 @@ class PanelTests(unittest.TestCase):
     def test_unsupported_and_swipe_grey(self):
         self.worker.alive=True;self.worker.updates=1;self.panel.render();self.assertIn('disabled',self.panel.toggle.state())
         self.worker.source_active=True;self.remap.gesture=128;self.panel.render();self.assertIn('disabled',self.panel.toggle.state())
+    def test_face_controls_enabled_with_special_pad_remaps(self):
+        self.worker.alive=True;self.worker.updates=1;self.worker.source_active=True
+        records=[make_record(1<<18,'○'),make_record(1<<16,'×')]
+        self.worker.source_plan=compile_plan(SourceTests.snapshot(self,records))
+        self.remap.inputs[4].set(False);self.remap.inputs[5].set(True)
+        self.panel.render()
+        self.assertNotIn('disabled',self.panel.toggle.state())
+        self.assertNotIn('disabled',self.panel.latch_toggle.state())
+        self.remap.inputs[5].set(False);self.remap.inputs[18].set(True)
+        self.panel.render()
+        self.assertNotIn('disabled',self.panel.toggle.state())
+        self.panel.latched.set(True);self.panel.change_latch()
+        self.assertEqual(self.worker.turbo.toggles,{MUTE_SOURCE})
 
 class WorkerSourceTests(unittest.TestCase):
     def run_case(self,begin_error=False):
@@ -147,3 +196,51 @@ class WorkerSourceTests(unittest.TestCase):
         else:self.assertIn('transition failed',worker.status)
     def test_real_worker_source_gate_before_merge(self):self.run_case()
     def test_start_failure_restores_session(self):self.run_case(True)
+    def test_read_error_clears_runtime_input_and_keeps_turbo_configuration_for_manual_restart(self):
+        import threading
+        from xbox_input import XboxInput,NEUTRAL
+        from xbox_rumble import packet as motor_packet
+        from test_xbox import FakeDevice,FakeBackend,packet,until
+
+        disconnected=threading.Event()
+        class ReadFailingDevice(FakeDevice):
+            def read(self,length,timeout):
+                if disconnected.is_set():raise OSError('read error')
+                return super().read(length,timeout)
+
+        first=ReadFailingDevice();second=FakeDevice(packet(0x10))
+        old_backend=FakeBackend();new_backend=FakeBackend()
+        worker=XboxInput();worker.use_hidhide=True
+        source=INDEX['□'];settings=(frozenset(),20,frozenset({source}))
+        worker.turbo.configure_modes(settings[0],settings[2],settings[1])
+        self.addCleanup(worker.stop)
+        sessions=[Mock(reason=''),Mock(reason='')]
+        for session in sessions:session.begin.return_value=Plan({source:(INDEX['×'],False)})
+        hiding=[Mock(),Mock()]
+        with patch('hid.device',side_effect=[first,second]),patch('studio_slots.devices',return_value=[{'path':b'fake'}]),patch('xbox_input.confirm_studio'),patch('xbox_remap_session.Session',side_effect=sessions),patch('hidhide.preflight'),patch('hidhide.prepare_access'),patch('hidhide.Session',side_effect=hiding),patch('hidhide.recover'):
+            worker.start(b'fake',backend_factory=lambda:old_backend)
+            until(lambda:worker.updates>0)
+            first.raw=packet(0x10)
+            until(lambda:old_backend.states[-1][0]==0x1000)
+            old_backend.receive(30,40)
+            until(lambda:bool(first.writes))
+            disconnected.set()
+            until(lambda:not worker.alive)
+            self.assertTrue(worker.input_lost);self.assertEqual(worker.run_error,'read error')
+            self.assertFalse(worker.turbo.latched);self.assertFalse(worker.source_active)
+            self.assertEqual(old_backend.states[-1],NEUTRAL)
+            self.assertEqual(first.writes[0],motor_packet(30,40))
+            self.assertEqual(first.writes[-1],motor_packet(0,0))
+            self.assertTrue(first.closed);self.assertTrue(old_backend.closed)
+            sessions[0].close.assert_called_once();hiding[0].close.assert_called_once()
+            worker.start(b'fake',backend_factory=lambda:new_backend)
+            until(lambda:worker.updates>0)
+            self.assertEqual(worker.turbo.settings[:3],settings)
+            self.assertEqual(new_backend.states[-1],NEUTRAL)
+            second.raw=packet()
+            until(lambda:source not in worker.turbo.down)
+            second.raw=packet(0x10)
+            until(lambda:new_backend.states[-1][0]==0x1000)
+            worker.stop()
+        self.assertTrue(second.closed);self.assertTrue(new_backend.closed)
+        sessions[1].close.assert_called_once();hiding[1].close.assert_called_once()

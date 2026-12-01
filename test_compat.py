@@ -8,6 +8,8 @@ import numpy as np
 from audio import OutputProcessor, original_namespace, ORIGINAL
 from core import Controls
 
+PRESERVED_ORIGINAL = Path(__file__).parent/'tests/fixtures/ds5audio_before_qa134.py'
+
 def route(ns, samples, rate, transform=None):
     chunks=[samples[i:i+480].astype('<i2').tobytes() for i in range(0,len(samples),480)]
     writes=[]; opens=[]
@@ -33,12 +35,11 @@ def route(ns, samples, rate, transform=None):
 
 class CompatibilityTests(unittest.TestCase):
     def test_vendor_hash(self):
-        self.assertEqual(hashlib.sha256(ORIGINAL.read_bytes()).hexdigest(),'b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390')
+        self.assertEqual(hashlib.sha256(PRESERVED_ORIGINAL.read_bytes()).hexdigest(),'b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390')
     def test_all_rates_channels_actual_legacy_loop(self):
         # runpy executes the preserved vendor source, not our AST loader.
         import runpy
-        reference=ORIGINAL
-        if not reference.exists(): reference=ORIGINAL
+        reference=PRESERVED_ORIGINAL
         self.assertEqual(hashlib.sha256(reference.read_bytes()).hexdigest(),'b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390')
         old=runpy.run_path(str(reference),run_name='test_original')
         old['run'].__globals__['print']=lambda *a,**k:None
