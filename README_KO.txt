@@ -1,4 +1,4 @@
-Pad5Light 1.4.2 Beta
+Pad5Light 1.4.3 Beta
 
 전체 사용법: docs/USER_GUIDE_KO.md
 기존 DS5Light Studio 설정값·프로필·슬롯 설정법: SETUP_KO.md

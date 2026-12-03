@@ -26,10 +26,11 @@ class _ApexWaveformTransport:
     frame_samples = 384  # 8 ms of 48 kHz stereo input per receiver report.
     lookback_reports = 2  # The decimator uses 768 samples preceding this frame.
 
-    def __init__(self, selection, boost_percent):
+    def __init__(self, selection, boost_percent, during_identity):
         from apex_haptics import ApexGripEncoder, ApexGripTransport
         self.encoder = ApexGripEncoder(boost_percent)
         self.receiver = ApexGripTransport(selection)
+        self.during_identity = during_identity
 
     def open(self, cancelled):
         self.receiver.open(cancelled)
@@ -38,10 +39,13 @@ class _ApexWaveformTransport:
         reports = self.encoder.encode(waveform)
         if len(reports) != 1:
             raise ValueError('APEX grip encoder produced an incomplete report')
-        self.receiver.write(reports[0])
+        return self.receiver.write(reports[0], during_identity=self.during_identity)
 
     def reset_encoder(self):
         self.encoder.reset()
+
+    def prepare_next_write(self, period):
+        return self.receiver.prepare_next_write(period, during_identity=self.during_identity)
 
     def neutral(self):
         return self.receiver.stop()
@@ -52,6 +56,8 @@ class _ApexWaveformTransport:
 
 class HidHapticsBackend:
     """One-shot UnifiedSession owner. Construction and cancellation do no I/O."""
+
+    track_frame_assembly = False
 
     def __init__(self, settings, *, transport_factory=None, capture_factory=CaptureSession,
                  pipeline_factory=StudioPipeline, stale_timeout=.150, close_timeout=3.,
@@ -83,6 +89,7 @@ class HidHapticsBackend:
         self._queue = None
         self._frame_samples = 0
         self._first_stamp = None
+        self._assembly_deadline = None
         self._deadline = None
         self.skipped_reports = 0
         self._capture_stage = 'setup'
@@ -134,11 +141,12 @@ class HidHapticsBackend:
             now = time.perf_counter()
             packets, captured = self._capture_stats
             writes, written = self._write_stats
+            deadline = self._wait_deadline() if self._wire_stage == 'audio_deadline' else self._deadline
             fault = dict(session=self._session_started, utc_ms=diag.utc_ms(), stage=stage,
                          capture_mode=getattr(self.settings.get('capture'), 'mode', None),
                          capture_stage=self._capture_stage, output_stage=self._wire_stage,
-                         deadline_remaining_ms=(None if self._deadline is None else
-                                                round((self._deadline-self._clock())*1000,1)),
+                         deadline_remaining_ms=(None if deadline is None else
+                                                round((deadline-self._clock())*1000,1)),
                          exception=diag.describe_error(exc), capture_packets=packets,
                          last_capture_age_ms=None if captured is None else round((now-captured)*1000,1),
                          completed_writes=writes, skipped_reports=self.skipped_reports,
@@ -155,6 +163,18 @@ class HidHapticsBackend:
         # The transport rechecks this immediately before each ordinary write,
         # including after its own encoding and handshake/pacing waits.
         return self._cancel.is_set() or (self._deadline is not None and self._clock() >= self._deadline)
+
+    def _wait_deadline(self):
+        if self._assembly_deadline is not None:
+            return self._assembly_deadline
+        if self._deadline is not None:
+            return self._deadline
+        if self._first_stamp is not None:
+            return self._first_stamp + self._stale
+        return None
+
+    def _discard_if_continuous(self):
+        return False
 
     def _run(self, lease, registration):
         writer = None
@@ -237,6 +257,15 @@ class HidHapticsBackend:
             while offset < len(waveform):
                 if used == 0:
                     oldest = stamp
+                    if self.track_frame_assembly:
+                        # Switch needs four typical PCM packets per report. A
+                        # new frame started in time may finish after the last
+                        # transmitted frame expires. More fragments of the
+                        # same frame never extend its oldest PCM deadline.
+                        if self._clock() >= self._wait_deadline():
+                            raise RuntimeError('HID haptics audio input expired')
+                        self._assembly_deadline = oldest + self._stale
+                        self._wake.set()
                 count = min(len(waveform) - offset, len(frame) - used)
                 frame[used:used + count] = waveform[offset:offset + count]
                 offset += count
@@ -244,7 +273,7 @@ class HidHapticsBackend:
                 if used == len(frame):
                     self._capture_stage = 'enqueue'
                     try:
-                        self._queue.put_nowait((oldest, frame))
+                        self._queue.put_nowait((oldest, self._clock(), frame))
                     except queue.Full:
                         raise RuntimeError('HID audio output queue overrun') from None
                     self._wake.set()
@@ -262,11 +291,13 @@ class HidHapticsBackend:
             self._frame_samples = frames
             history = deque(maxlen=getattr(self._transport, 'lookback_reports', 0))
             period = frames / SAMPLE_RATE
+            prepare_next = getattr(self._transport, 'prepare_next_write', None)
             self._queue = queue.Queue(maxsize=math.ceil(self._stale / period))
             # Two complete reports absorb normal capture/OS batching. Once the
             # queue exceeds this or 40 ms, trim whole unsent reports to stay
             # aligned with live audio. A hard overrun or actual expiry stops.
             queue_target = max(2, math.ceil(.040 / period))
+            prefer_current = getattr(self._transport, 'prefer_current_frame', False)
             if self._cancel.is_set():
                 return
             self._wire_stage = 'device_open'
@@ -279,10 +310,16 @@ class HidHapticsBackend:
                 if self._cancel.is_set():
                     break
                 now = self._clock()
-                deadline = self._deadline
-                if deadline is None and self._first_stamp is not None:
-                    deadline = self._first_stamp + self._stale
+                deadline = self._wait_deadline()
                 if deadline is not None and now >= deadline:
+                    # APEX can outlive the old FIR window while timely new
+                    # audio queues. Discard that queue and all encoder history;
+                    # only the next complete frame may reach the wire.
+                    if self._deadline is not None and self._discard_if_continuous():
+                        self._transport.reset_encoder()
+                        history.clear()
+                        due = None
+                        continue
                     raise RuntimeError('HID haptics audio input expired')
                 if self._queue.empty():
                     self._wake.wait(None if deadline is None else max(0., deadline - now))
@@ -293,26 +330,40 @@ class HidHapticsBackend:
                     time.sleep(min(.003, due - now))
                     continue
                 skipped = 0
-                while self._queue.qsize() > queue_target:
-                    stamp, _ = self._queue.get_nowait()
+                stamp, ready_at, waveform = self._queue.get_nowait()
+                while self._queue.qsize() >= queue_target or (
+                        prefer_current and now - ready_at >= period and not self._queue.empty()):
+                    # A newer complete ERM frame can describe silence after a
+                    # hit. Do not start an entire 40-ms buzz one period late.
                     self._check_fresh(stamp)
                     skipped += 1
+                    stamp, ready_at, waveform = self._queue.get_nowait()
                 if skipped:
                     self.skipped_reports += skipped
                     history.clear()
                     reset = getattr(self._transport, 'reset_encoder', None)
                     if reset is not None:
                         reset()
-                stamp, waveform = self._queue.get_nowait()
                 oldest = history[0] if history else stamp
                 self._check_fresh(oldest)
                 self._deadline = oldest + self._stale
                 if self._cancel.is_set():
                     break
                 self._wire_stage = 'device_write'
-                self._transport.write_waveform(waveform)
+                if self._transport.write_waveform(waveform) is False:
+                    # APEX identity check completed in place of this report.
+                    self.skipped_reports += 1
+                    self._transport.reset_encoder()
+                    history.clear()
+                    due = None
+                    continue
                 self._write_stats = (self._write_stats[0]+1, time.perf_counter())
                 history.append(stamp)
+                if prepare_next is not None and prepare_next(period):
+                    self._transport.reset_encoder()
+                    history.clear()
+                    due = None
+                    continue
                 # Anchor to the sample clock across sub-ms scheduling jitter.
                 # After a long stall rebase; never drain the backlog in a burst.
                 nominal = (now if due is None else due) + period
@@ -384,12 +435,33 @@ class HidHapticsBackend:
 
 
 class SwitchHapticsBackend(HidHapticsBackend):
+    track_frame_assembly = True
+
     def make_transport(self, target):
         from switch_haptics import make_transport
         return make_transport(target, self.settings.get('motor_mode', 'linear'))
 
 
 class Apex6ProBackend(HidHapticsBackend):
+    def _discard_if_continuous(self):
+        if self._cancel.is_set():
+            return False
+        for _ in range(self._queue.qsize()):
+            stamp, ready_at, _waveform = self._queue.get_nowait()
+            # Each link must have been complete and fresh at the old deadline.
+            # Already aged-out intermediate samples are discarded, never sent.
+            if ready_at >= self._deadline or ready_at >= stamp + self._stale:
+                raise RuntimeError('HID haptics audio input expired')
+            self._deadline = stamp + self._stale
+            self.skipped_reports += 1
+        return not self._wire_cancelled()
+
+    def _during_identity(self):
+        # No grip writes until the same controller answers.
+        self._wire_stage = 'device_identity'
+        return not self._discard_if_continuous()
+
     def make_transport(self, target):
         from apex_haptics import DEFAULT_GRIP_BOOST
-        return _ApexWaveformTransport(target, self.settings.get('grip_boost', DEFAULT_GRIP_BOOST))
+        return _ApexWaveformTransport(target, self.settings.get('grip_boost', DEFAULT_GRIP_BOOST),
+                                      self._during_identity)

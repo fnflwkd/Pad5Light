@@ -19,7 +19,7 @@ Windows에 Switch 모드로 페어링한 패드를 선택하면 Pad5Light가 1�
 
 ## 전송과 정지 확인 범위
 
-1. HID 출력 `01`에 중립 값과 서브커맨드 `02`를 실어 보내고, 입력 `21`의 ACK `82`와 일치하는 서브커맨드 번호 및 Pro 타입을 확인한다. 이어서 `48 01`의 ACK `80`을 확인한다. 다른 입력 보고서와 다른 명령에 대한 응답은 건너뛴다. [보고서 구조](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/b354f21ae81f7b0d1d060b2b61e66ad0d9bc1756/bluetooth_hid_notes.md)
+1. HID 출력 `01`에 중립 값과 서브커맨드 `02`를 실어 보내고, 입력 `21`의 ACK `82`와 일치하는 서브커맨드 번호 및 Pro 타입을 확인한다. 이어서 중립 상태의 `48 01` 활성화를 두 번 요청한다. 각 ACK `80`의 장치 타이머가 직전 응답에서 전진해야 출력을 시작한다. 8비트 타이머의 순환은 허용하며 같은 응답의 재전달과 역행은 건너뛴다. 타이머가 고정된 호환 패드에서는 활성화를 확인할 수 없다. [보고서 구조](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/b354f21ae81f7b0d1d060b2b61e66ad0d9bc1756/bluetooth_hid_notes.md)
 2. 출력 `10`은 순환 카운터(`0`~`15`)와 두 손잡이 각 4바이트를 담는다. Bluetooth 출력은 ID 포함 49바이트다. SDL이 보고한 Bluetooth 간격 제약에 따라 모든 쓰기 사이에 최소 30 ms를 두고, 재생 중에는 같은 비영 값도 40 ms 프레임 단위로 갱신한다. [SDL 쓰기 및 갱신 간격](https://github.com/libsdl-org/SDL/blob/f5e5f6588921eed3d7d048ce43d9eb1ff0da0ffc/src/joystick/hidapi/SDL_hidapi_switch.c#L47-L56), [SDL 전송 크기](https://github.com/libsdl-org/SDL/blob/f5e5f6588921eed3d7d048ce43d9eb1ff0da0ffc/src/joystick/hidapi/SDL_hidapi_switch.c#L114-L117)
 3. 마지막 비영 쓰기가 실패해도 같은 핸들에 중립 값 `00 01 40 40`을 좌우 각각 전송할 책임을 보존한다. 중립 쓰기 실패 시 정리를 다시 시도한다. `10`에는 모터 정지를 확인하는 전용 ACK가 없어 정상 반환은 호스트가 보고서를 전달했다는 근거다. 같은 장치에 다른 프로그램이 동시에 쓰면 표준 응답만으로 작성자를 식별할 수 없다. [Bluetooth HID 원저자 기록](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/b354f21ae81f7b0d1d060b2b61e66ad0d9bc1756/bluetooth_hid_notes.md)
 

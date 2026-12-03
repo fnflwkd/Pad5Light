@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 from types import SimpleNamespace
 
+import rumble_diagnostics as diagnostics
 from unified_routes import ROUTES, SWITCH_MOTORS
 from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
 from unified_settings import (XInputSettingsPanel, _build_studio_controls, _restore_studio,
@@ -19,8 +20,32 @@ def discover_targets(mode):
         return [(target.label, target.to_document()) for target in list_targets()]
     if mode == 'apex6pro':
         from apex_haptics import list_apex_receivers
-        return [(row['name'] + ' · ' + row['uuid'][-8:], row) for row in list_apex_receivers()]
+        scan = dict(stage='discovery', utc_ms=diagnostics.utc_ms())
+        try:
+            targets = list_apex_receivers(diagnostics=scan)
+        except Exception:
+            scan['interrupted'] = True
+            raise
+        finally:
+            diagnostics.publish_fault(mode, None, scan)
+        if not targets:
+            raise OSError(_apex_discovery_hint(scan))
+        return [(row['name'] + ' · ' + row['uuid'][-8:], row) for row in targets]
     raise ValueError('Unknown HID output mode')
+
+
+def _apex_discovery_hint(scan):
+    if not scan['enumerated']:
+        if scan.get('other_flydigi_pids'):
+            return '다른 Flydigi 장치만 보입니다. APEX 6 Pro 전용 USB 리시버와 2.4 GHz 연결 모드를 확인하세요.'
+        return 'Windows에서 전용 USB 리시버(37D7:2502)를 찾지 못했습니다. USB 연결과 리시버 인식을 확인하세요.'
+    if not scan['candidates']:
+        return '리시버는 보이지만 그립 제어용 HID 인터페이스가 없습니다. 리시버 연결과 패드 모드를 확인하세요.'
+    stages = {'ambiguous': '같은 경로가 중복됨', 'open': '핸들 열기 실패',
+              'descriptor': '그립 HID 형식 확인 실패', 'info': '장치 정보 응답 실패',
+              'model': '표준 Pro 모델·리시버 연결·선형 그립 조건 불일치', 'uuid': '패드 식별 응답 실패'}
+    details = ', '.join(stages[stage] for stage in scan['rejected'])
+    return f'리시버 확인 중 {details}. 패드의 전원과 2.4 GHz 페어링을 확인한 뒤 다시 조회하세요.'
 
 
 def release_discovery(mode):
@@ -65,7 +90,7 @@ class HidHapticsSettingsPanel(ttk.Frame):
         self.device.bind('<<ComboboxSelected>>', self._select_target)
         self.refresh = ttk.Button(area, text='장치 새로고침', command=on_refresh)
         self.refresh.pack(side='left', padx=(8, 0))
-        ttk.Button(self, text='게임 기본 진동 비교 기록…', command=on_diagnose).pack(anchor='w', pady=4)
+        ttk.Button(self, text='진동 비교 기록·오류 로그…', command=on_diagnose).pack(anchor='w', pady=4)
         self.editable.extend(((self.device, 'readonly'), (self.refresh, 'normal')))
         status = ttk.Label(self, textvariable=self.status)
         status.pack(anchor='w', fill='x', pady=(4, 8))

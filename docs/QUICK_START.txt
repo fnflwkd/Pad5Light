@@ -1,4 +1,4 @@
-Pad5Light 1.4.2 Beta
+Pad5Light 1.4.3 Beta
 
 베타 버전입니다. 장치별 실기 호환성과 진동 품질은 검증 중입니다.
 Beta release: hardware compatibility and haptic quality are still being validated.

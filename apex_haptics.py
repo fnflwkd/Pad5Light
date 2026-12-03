@@ -12,6 +12,7 @@ import math
 import re
 import threading
 import time
+from collections import Counter
 
 import numpy as np
 import rumble_diagnostics
@@ -112,11 +113,27 @@ def _hid(hid_module):
     return hid_module
 
 
-def _candidates(hid):
+def _candidates(hid, diagnostics=None):
     paths = []
-    for row in hid.enumerate(VID, PID):
-        if (row.get("bus_type"), row.get("vendor_id"), row.get("product_id"),
-                row.get("usage_page"), row.get("usage")) != (1, VID, PID, USAGE_PAGE, 1):
+    rows = hid.enumerate(VID, PID)
+    if diagnostics is not None:
+        diagnostics["enumerated"] = len(rows)
+        # Store only numeric public capabilities, never paths, serials or UUIDs.
+        diagnostics["interfaces"] = [
+            {key: row.get(key) if type(row.get(key)) is int else None
+             for key in ("bus_type", "usage_page", "usage")} for row in rows[:32]]
+        if not rows:
+            # Inventory other Flydigi product IDs for diagnosis. Never open them.
+            diagnostics["other_flydigi_pids"] = sorted({row["product_id"] for row in hid.enumerate(VID, 0)
+                if row.get("vendor_id") == VID and type(row.get("product_id")) is int})
+    for row in rows:
+        if (row.get("vendor_id"), row.get("product_id")) != (VID, PID):
+            continue
+        # Missing metadata is resolved on the opened handle by its descriptor
+        # and live receiver-mode INFO. An explicit conflicting value is final.
+        if (row.get("bus_type") not in (None, 0, 1)
+                or row.get("usage_page") not in (None, 0, USAGE_PAGE)
+                or row.get("usage") not in (None, 0, 1)):
             continue
         path = row.get("path")
         if isinstance(path, bytes) and path and b"\0" not in path:
@@ -132,6 +149,7 @@ def _verify_descriptor(descriptor):
     """
     data = bytes(descriptor)
     state = {"page": 0, "size": 0, "count": 0}
+    usage = None
     stack, collections = [], []
     bits = {8: 0, 9: 0}
     offset = 0
@@ -154,9 +172,12 @@ def _verify_descriptor(descriptor):
                 if not stack:
                     raise ValueError("Invalid APEX HID global items")
                 state = stack.pop()
+        elif kind == 2 and tag == 0:
+            usage = value if width == 4 else (state["page"] << 16) | value
         elif kind == 0:
             if tag == 10:
-                collections.append(collections[-1] if collections else state["page"] == USAGE_PAGE)
+                collections.append(collections[-1] if collections else
+                                   value == 1 and usage == ((USAGE_PAGE << 16) | 1))
             elif tag == 12:
                 if not collections:
                     raise ValueError("Invalid APEX HID collection")
@@ -165,6 +186,7 @@ def _verify_descriptor(descriptor):
                 if not collections or not collections[-1]:
                     raise ValueError("Unexpected APEX HID collection")
                 bits[tag] += state["size"] * state["count"]
+            usage = None
         offset = end
     if collections or stack or bits != {8: 256, 9: 256}:
         raise ValueError("APEX receiver requires 32-byte unnumbered input/output")
@@ -214,6 +236,7 @@ class _Receiver:
                 _states[path] = _PathState()
             self.state = _states[path]
         self.claimed = False
+        self.stage = "open"
 
     def open(self):
         if not self.state.owner.acquire(blocking=False):
@@ -221,6 +244,7 @@ class _Receiver:
         self.claimed = True
         self.device = self.hid.device()
         self.device.open_path(self.path)
+        self.stage = "descriptor"
         _verify_descriptor(self.device.get_report_descriptor())
 
     def send(self, packet):
@@ -259,12 +283,15 @@ class _Receiver:
                 if result is not None:
                     self.state.last[packet] = time.perf_counter()
                     return result
-        raise OSError(f"APEX receiver timed out on 0x{command:02x}")
+        raise TimeoutError(f"APEX receiver timed out on 0x{command:02x}")
 
     def identity(self, cancelled=lambda: False):
+        self.stage = "info"
         info = self.ask(1, 25, cancelled=cancelled)
         if info[:2] != b"\x96\x01" or not (info[24] & 0x80):
+            self.stage = "model"
             raise ValueError("Requires a standard APEX 6 Pro with linear grips on its dedicated receiver")
+        self.stage = "uuid"
         uid = self.ask(4, 16, cancelled=cancelled)
         return validate_target({"path": self.path.decode("utf-8"), "uuid": uid.hex()})
 
@@ -295,28 +322,46 @@ def release_apex_discovery():
     return True
 
 
-def list_apex_receivers(*, hid_module=None):
+def list_apex_receivers(*, hid_module=None, diagnostics=None):
     """Read identity and capabilities. Discovery never configures any motor."""
     hid = _hid(hid_module)
     targets = []
     with _probe_lock:
         _release_probes_locked()
-        paths = _candidates(hid)
+        paths = _candidates(hid, diagnostics)
+        rejected = Counter()
+        if diagnostics is not None:
+            diagnostics.update(candidates=len(set(paths)), rejected=rejected, verified=0)
         for path in dict.fromkeys(paths):
             if paths.count(path) != 1:
+                rejected["ambiguous"] += 1
                 continue
             receiver = _Receiver(hid, path)
             try:
                 receiver.open()
-                targets.append(receiver.identity())
+                try:
+                    selection = receiver.identity()
+                except TimeoutError:
+                    # An idle receiver or a concurrent, identical read-only query
+                    # can leave the first request unanswered. Recheck both pieces
+                    # of identity on this handle before offering it for selection.
+                    if diagnostics is not None:
+                        diagnostics['identity_retries'] = diagnostics.get('identity_retries', 0) + 1
+                    selection = receiver.identity()
+                targets.append(selection)
             except (OSError, ValueError):
+                rejected[receiver.stage] += 1
                 continue
             finally:
                 try:
                     receiver.close()
                 except Exception:
                     _pending_probes[path] = receiver
+                    if diagnostics is not None:
+                        diagnostics["cleanup_failed"] = True
                     raise
+        if diagnostics is not None:
+            diagnostics["verified"] = len(targets)
     return targets
 
 
@@ -363,7 +408,29 @@ class ApexGripTransport:
         self._next_identity = time.perf_counter() + .25
         self._armed = True
 
-    def write(self, payload):
+    def prepare_next_write(self, period, *, during_identity):
+        # Use the idle part of the last verified report's playback interval.
+        # The worker owns the handle throughout, and sends no waveform until
+        # the replacement check completes and fresh audio is available.
+        if time.perf_counter() + period < self._next_identity:
+            return False
+        return self._refresh_identity(during_identity)
+
+    def _refresh_identity(self, during_identity):
+        if not self._armed:
+            raise RuntimeError("APEX grip transport is stopped")
+        try:
+            check = during_identity or self._cancelled
+            _check_cancel(check)
+            self._verify(check)
+            _check_cancel(check)
+            self._next_identity = time.perf_counter() + .25
+            return True
+        except BaseException:
+            self._armed = False
+            raise
+
+    def write(self, payload, *, during_identity=None):
         if not self._armed:
             raise RuntimeError("APEX grip transport is stopped")
         if (not isinstance(payload, bytes) or len(payload) != 32
@@ -373,8 +440,11 @@ class ApexGripTransport:
         try:
             _check_cancel(self._cancelled)
             if time.perf_counter() >= self._next_identity:
-                self._verify(self._cancelled)
-                self._next_identity = time.perf_counter() + .25
+                self._refresh_identity(during_identity)
+                if during_identity is not None:
+                    # The audio worker may have discarded this frame and FIR
+                    # history while the receiver was answering. Start fresh.
+                    return False
             _check_cancel(self._cancelled)
             self._receiver.send(payload)
             recording = rumble_diagnostics.active

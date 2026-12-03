@@ -68,7 +68,14 @@ def _pack_amplitudes(bands):
 class RotaryEncoder:
     """One audio-derived intensity for both grips of a Pro-compatible ERM pad."""
     def __init__(self):
-        self.motor = None
+        # First construction loads scipy.signal. Do it on the output worker
+        # before capture opens and the first 150 ms audio deadline starts.
+        self.motor = self._new_motor()
+
+    @staticmethod
+    def _new_motor():
+        from xinput_pipeline import MotorAdapter, MotorSettings
+        return MotorAdapter(MotorSettings(low_gain=1., high_gain=1.))
 
     def reset(self):
         self.motor = None
@@ -79,12 +86,16 @@ class RotaryEncoder:
             self.reset()
             return NEUTRAL
         if self.motor is None:
-            from xinput_pipeline import MotorAdapter, MotorSettings
-            # Unit motor gains expose the same common strength on both outputs.
-            self.motor = MotorAdapter(MotorSettings(low_gain=1., high_gain=1.))
+            self.motor = self._new_motor()
         # A Switch report lasts 40 ms. Sample the existing strength estimator
         # every 10 ms so an early transient can contribute to this report.
-        strength = max(self.motor.process(part)[0] for part in waveform.reshape(4, 480, 2))
+        parts = waveform.reshape(4, 480, 2)
+        strength = max(self.motor.process(part)[0] for part in parts)
+        # A faint background keeps this encoder alive between impacts. Bound
+        # the carried motor envelope by the loudest current 10-ms stereo RMS
+        # so each 40-ms report follows this block's audio, including short hits.
+        local_rms = np.sqrt(np.mean(np.square(parts, dtype=np.float64), axis=(1, 2))).max()
+        strength = min(strength, self.motor.settings.master * local_rms)
         # A clone can use either carrier. Share the 0.5 per-grip budget evenly.
         return _pack_amplitudes(np.full((2, 2), .25 * strength))
 
@@ -270,6 +281,7 @@ class SwitchTransport:
         if motor_mode not in ('linear', 'rotary'):
             raise ValueError('Unknown Switch motor mode')
         self.rotary = RotaryEncoder() if motor_mode == 'rotary' else None
+        self.prefer_current_frame = self.rotary is not None
         self._hid = hid_module
         self._clock = time.perf_counter if clock is None else clock
         self._sleep = sleep
@@ -307,7 +319,7 @@ class SwitchTransport:
             if recording.route == route and recording.target == self.target.to_document():
                 recording.sent(report[:10])
 
-    def _command(self, command, data=b''):
+    def _command(self, command, data=b'', *, after_tick=None):
         # A new handle can already have queued input, especially when a game
         # is reading the same controller. Reject queued acknowledgments from
         # before our request. A continuously flooded input must time out.
@@ -321,6 +333,7 @@ class SwitchTransport:
             raise OSError('Switch Bluetooth input queue did not settle')
         self._send(0x01, NEUTRAL + bytes((command,)) + data, cancellable=True)
         deadline = self._clock() + .5
+        ambiguous_reply = False
         while self._clock() < deadline:
             self._check_cancelled()
             reply = self._device.read(64, 20)
@@ -329,7 +342,13 @@ class SwitchTransport:
             expected_ack = 0x82 if command == 0x02 else 0x80
             if reply[13] != expected_ack:
                 raise OSError(f'Switch Bluetooth rejected command 0x{command:02x}')
+            if after_tick is not None and not 0 < ((reply[1] - after_tick) & 0xff) < 128:
+                ambiguous_reply = True
+                continue
             return reply
+        if ambiguous_reply:
+            raise TimeoutError('이전 응답과 새 진동 활성화 응답을 구분할 수 없습니다. '
+                               '패드의 Bluetooth 연결을 다시 맺고 장치를 다시 선택하세요.')
         raise TimeoutError(f'Switch Bluetooth command 0x{command:02x} timed out')
 
     def open(self, cancelled=None):
@@ -361,7 +380,12 @@ class SwitchTransport:
                 info = self._command(0x02)
                 if len(info) < 27 or info[17] != 3:
                     raise OSError('Selected device did not identify as a Switch Pro Controller')
-                self._command(0x48, b'\x01')
+                # 0x21 echoes the subcommand but not the host packet number.
+                # A single late 0x48 can even look newer across a timer wrap.
+                # Ask twice with neutral rumble and require successive device
+                # ticks, so replaying that same late ACK cannot arm a handle.
+                first = self._command(0x48, b'\x01', after_tick=info[1])
+                self._command(0x48, b'\x01', after_tick=first[1])
                 self._check_cancelled()
                 self._ready = True
             except Exception:

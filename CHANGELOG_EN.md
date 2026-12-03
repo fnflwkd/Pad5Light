@@ -2,6 +2,10 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.3 Beta — 2026-12-04
+
+Patch for GitHub issues #2 and #3 covering SwitchLight output, rotary rumble and APEX 6 Pro receiver discovery and output. Hardware verification required.
+
 ## Pad5Light 1.4.2 Beta — 2026-12-03
 
 - Added connection-error and rumble test logs for SwitchLight and APEX 6 Pro.

@@ -103,6 +103,7 @@ class _HidFixture:
 
 
 class _Switch(_HidFixture):
+    motor_mode = 'linear'
     row = dict(path=b'synthetic-pro-bt', vendor_id=0x057e, product_id=0x2009,
                usage_page=1, usage=5, bus_type=2, serial_number='AABBCCDDEEFF',
                product_string='Pro Controller')
@@ -125,6 +126,7 @@ class _Switch(_HidFixture):
             _require(cmd in (2, 0x48) and report[2:10] == self.neutral, 'Unexpected Switch control')
             reply = bytearray(49)
             reply[0] = 0x21
+            reply[1] = (len(self.reports) * 6) & 0xff
             reply[13:15] = bytes((0x82 if cmd == 2 else 0x80, cmd))
             if cmd == 2:
                 reply[15:27] = bytes.fromhex('04 01 03 02 AA BB CC DD EE FF 01 01')
@@ -133,13 +135,17 @@ class _Switch(_HidFixture):
     def verify(self):
         commands = [p[10:12] for p in self.reports if p[0] == 1]
         packets = [p[2:10] for p in self.reports if p[0] == 0x10]
-        _require(commands == [b'\x02\0', b'\x48\x01'], 'Unexpected Switch startup sequence')
+        _require(commands == [b'\x02\0', b'\x48\x01', b'\x48\x01'], 'Unexpected Switch startup sequence')
         _require(len(packets) == 3 and packets[0] == packets[-1] == self.neutral,
                  'Switch silent frame or expiry neutral missing')
         left, right = packets[1][:4], packets[1][4:]
         def low_amplitude(side):
             return 2 * (side[3] - 0x40) + (side[2] >> 7)
-        _require(low_amplitude(left) > low_amplitude(right) > 0, 'Switch stereo amplitude mismatch')
+        if self.motor_mode == 'rotary':
+            _require(left == right and low_amplitude(left) > 0 and left[1] >> 1 == low_amplitude(left),
+                     'Switch rotary common strength missing from one grip or band')
+        else:
+            _require(low_amplitude(left) > low_amplitude(right) > 0, 'Switch stereo amplitude mismatch')
         return dict(audio_reports=2, expiry_neutral=True)
 
 
@@ -202,6 +208,8 @@ def _exercise(backend_type, hid, cancel):
 
     settings = dict(output_device=hid.target, capture=CaptureConfig(device_index=4, expected_device=row),
                     controls=Controls(bypass=True), studio=StudioSettings(gate=0, native_level=100, native_filter=False))
+    if isinstance(hid, _Switch):
+        settings['motor_mode'] = hid.motor_mode
     lease = SessionLease(1)
     backend = backend_type(settings, capture_factory=MemoryCapture, stale_timeout=1.5)
     # Import the packaged HID extension and replace its two device entry points.
@@ -230,6 +238,9 @@ def _exercise(backend_type, hid, cancel):
 
 
 def synthetic_hid_self_test():
+    rotary = _Switch()
+    rotary.motor_mode = 'rotary'
     return dict(switch_haptics=_exercise(SwitchHapticsBackend, _Switch(), cancel=False),
+                switch_rotary=_exercise(SwitchHapticsBackend, rotary, cancel=False),
                 apex6pro=_exercise(Apex6ProBackend, _Apex(), cancel=True),
                 actual_capture=False, physical_controller_validation=False, passed=True)

@@ -49,7 +49,8 @@ class DiagnosticWindow:
         self.mark_button.pack(side='left', padx=5)
         self.end_button = ttk.Button(box, text='기록 종료 및 저장', command=self.end, state='disabled')
         self.end_button.pack(anchor='w')
-        ttk.Button(box, text='최근 연결·출력 오류 로그 내보내기', command=self.export_fault).pack(anchor='w', pady=4)
+        ttk.Button(box, text='최근 장치 검색·출력 로그 내보내기' if route == 'apex6pro' else '최근 연결·출력 오류 로그 내보내기',
+                   command=self.export_fault).pack(anchor='w', pady=4)
         ttk.Label(box, textvariable=self.status, wraplength=510).pack(anchor='w', pady=8)
 
     def export_fault(self):

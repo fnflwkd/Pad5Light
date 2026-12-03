@@ -8,7 +8,7 @@ PC 게임은 수신기의 XInput 입력을 사용할 수 있다. Pad5Light는 �
 
 | 단계 | 조건과 동작 |
 |---|---|
-| 검색 | USB VID/PID `37d7:2502`, usage page `ffa0`, usage `1`인 경로를 열어 descriptor와 장치 정보를 조회한다. 실측한 unnumbered 32바이트 IN/OUT 형식만 허용한다. |
+| 검색 | USB VID/PID `37d7:2502`의 그립 제어 경로를 조회한다. 열거 정보에서 버스나 용도가 누락되면 열린 핸들의 `FFA0:0001` Application collection, 번호 없는 32바이트 IN/OUT 및 아래 장치 확인을 모두 요구한다. 명시적으로 다른 버스나 용도의 경로는 제외한다. |
 | 장치 확인 | 명령 `01`의 응답에서 모델 `96`(16진수), 연결 `01`(수신기), feature bit 7(선형 그립)을 확인한다. 명령 `04`에서 전체 16바이트 UUID를 읽는다. 시작 시 사용자 선택 경로와 UUID를 재확인한다. 일반판 `95`, 별도 에디션 `98`, 유선 연결 `00`은 이 경로의 대상에서 제외한다. |
 | 시작 | `53`의 휘발성 area 1, 대상 `12`(두 그립)에 `02 40 00`을 지정한다. 장치의 성공 응답을 받은 뒤 재생한다. |
 | 재생 | 기존 공통 필터와 `StudioPipeline.process()`의 부호 있는 좌우 `waveform`을 사용한다. `MotorAdapter` 앞에서 분기한다. 채널별 769탭 Blackman 저역통과 필터(350 Hz)와 48:1 데시메이션 뒤 8쌍씩 `57` 보고서에 담는다. 1 kHz 샘플, 명목상 8 ms 간격이다. 32바이트 본문 앞에는 Windows HIDAPI의 0 report ID가 붙는다. 그립 구동부만 활성화하고 트리거 열에는 중립값 128을 넣는다. |
@@ -17,6 +17,8 @@ PC 게임은 수신기의 XInput 입력을 사용할 수 있다. Pad5Light는 �
 기준 패킷과 그립 설정 바이트는 xHaptics Engine 5.0.1.4의 조사 기록과 공개 fixture에 대응한다. 수신기 실측 장치는 표준 Pro, 펌웨어 9.0.6.8이다. 같은 UUID가 유선에서도 반환되므로 수신기 모드까지 확인해야 한다. 장치가 같은 요청을 응답 뒤 약 100 ms 동안 생략한 실측이 있어 같은 경로의 중복 제어 요청에는 105 ms 간격을 둔다. 파형 보고서는 별도 주기로 보낸다. [하드웨어 관찰 및 펌웨어 자료](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/docs/findings-apex6.md) · [실측 descriptor와 식별 응답](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/tests/fixtures/apex6-hardware.json) · [native encoder fixture](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/tests/fixtures/apex6-encoder.json)
 
 ## 소유권과 검증 한계
+
+장치 새로고침은 INFO나 UUID의 첫 응답이 시간 초과되면 같은 핸들에서 식별을 한 번 더 시도한다. 장치가 보이지 않으면 설정 화면에서 검색 결과를 확인하고 **진동 비교 기록·오류 로그…**에서 내보낼 수 있다. 검색 기록에는 열거 수, HID 용도, 식별 실패 단계가 남는다.
 
 Pad5Light는 수신기 경로와 UUID를 시작 시, 재생 중 약 250 ms마다, 정리 직전에 검사한다. 같은 프로세스에서는 해당 경로 검색과 재생을 겹치지 않게 한다. 수신기 응답에는 파형마다 연결 세대를 식별하는 토큰이 없다. 주기적 확인 사이의 순간적인 무선 재연결과 외부 프로그램의 동시 쓰기는 검출을 보장할 수 없다. 사용자는 Space Station의 실시간 햅틱 등 같은 그립을 구동하는 출력을 먼저 꺼야 한다. Pad5Light가 Space Station을 종료하거나 장치의 전역 모드·저장 프로필을 바꾸는 절차는 없다.
 

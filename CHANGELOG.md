@@ -2,6 +2,10 @@
 
 [English](CHANGELOG_EN.md)
 
+## Pad5Light 1.4.3 Beta — 2026-12-04
+
+GitHub 이슈 #2·#3 대응 패치. SwitchLight 출력 중단·로터리 진동과 APEX 6 Pro 리시버 검색·출력 처리를 수정했습니다. (실기 검증필요)
+
 ## Pad5Light 1.4.2 Beta — 2026-12-03
 
 - SwitchLight·APEX 6 Pro의 연결 오류 및 진동 테스트 로그를 추가했습니다.

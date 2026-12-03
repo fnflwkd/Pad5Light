@@ -66,14 +66,23 @@ def flush_faults(directory):
                 previous = json.loads(path.read_text(encoding='utf-8'))
             except (FileNotFoundError, ValueError, UnicodeError):
                 previous = {}
-            errors = previous.get('errors', []) if isinstance(previous,dict) and previous.get('session')==fault['session'] else []
+            if not isinstance(previous, dict):
+                previous = {}
+            report = dict(schema=1, route=route, windows=platform.version())
+            if fault.get('stage') == 'discovery':
+                previous.update(report, discovery=fault)
+                previous.setdefault('errors', [])
+                atomic_json(path, previous)
+                continue
+            if 'discovery' in previous:
+                report['discovery'] = previous['discovery']
+            errors = previous.get('errors', []) if previous.get('session')==fault['session'] else []
             # Preserve the first failure as well as recent cleanup retries.
             if not isinstance(errors,list):
                 errors = []
             if len(errors)>7:
                 errors = errors[:1]+errors[-6:]
-            atomic_json(path,dict(schema=1, route=route, windows=platform.version(),
-                                  session=fault['session'], errors=[*errors, fault]))
+            atomic_json(path,dict(report, session=fault['session'], errors=[*errors, fault]))
         except OSError:
             with _fault_lock:
                 _faults.extendleft(reversed(pending[index:]))

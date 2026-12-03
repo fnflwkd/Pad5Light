@@ -44,7 +44,7 @@ class UnifiedApp(App):
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.2 Beta · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
+        root.title('Pad5Light 1.4.3 Beta · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
         # Spinboxes do not inherit TEntry's dark field on the clam theme.
         # Set both sides of the contrast pair, including locked controls.
         style = ttk.Style(root)
@@ -341,6 +341,13 @@ class UnifiedApp(App):
         self.output_choice.configure(state='disabled' if self._close_requested or state.phase in ('starting', 'stopping') else 'readonly')
         active = LABELS.get(state.active, '없음')
         self.actual.set(f'활성 출력: {active} · {PHASES[state.phase]}')
+        if state.selected in HID_MODES and state.phase == 'error' and state.error:
+            cause = state.error.splitlines()[0]
+            if cause in ('HID haptics audio input expired', 'HID haptics input timestamp is invalid or expired',
+                         'Switch Bluetooth output cancelled or audio expired', 'APEX grip output cancelled or expired'):
+                self.actual.set('출력 정지 · 오디오 입력 기한이 지났습니다. 선택한 게임이나 캡처 장치를 확인한 뒤 다시 시작하세요.')
+            else:
+                self.actual.set(f'출력 정지 · {cause}')
         if self.resources.pending:
             self.actual.set('DS5 보조 출력·장치 작업 종료 중 · 새 출력 대기')
         elif self.xbox.worker.alive:
@@ -693,7 +700,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.2 Beta · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.3 Beta · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')
