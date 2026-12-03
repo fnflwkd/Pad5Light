@@ -38,6 +38,7 @@ def package(folder):
     for name in ('LICENSE.txt', 'LICENSE_EN.txt', 'SOURCES.md'):
         shutil.copy2(ROOT / name, folder / name)
     shutil.copy2(ROOT / 'docs/QUICK_START.txt', folder / 'START_HERE.txt')
+    shutil.copy2(ROOT / 'docs/rumble-field-test-ko.md', folder / 'RUMBLE_TEST_KO.md')
     # The portable default is a template, never a user's runtime config.json.
     shutil.copy2(ROOT / 'default_config.json', folder / 'default_config.json')
     shutil.copytree(ROOT / 'studio-presets', folder / 'studio-presets', dirs_exist_ok=True)
@@ -77,12 +78,12 @@ def package(folder):
         'See docs/USER_GUIDE_EN.md in Pad5Light-source.zip.\n',
         encoding='utf-8')
     (folder / 'MODIFICATIONS.txt').write_text(
-        'Pad5Light 1.4.1 Beta (formerly DS5Light), 2026-12-03.\n'
+        'Pad5Light 1.4.2 Beta (formerly DS5Light), 2026-12-03.\n'
         'Built at the DS5Light author request with Codex assistance.\n'
         'DS5Light public content reference: da5a9d8ebcc2eb517c09a3a6ce0f7eaf1b0273dd.\n'
         'Local DS5Light 1.3.4 QA source: 64b77a57030bb89b42beb09fd3260bfd6acd7a8b.\n'
         'QA product freeze: b3ca21d92df22f3c27a28eec8c4be84f444d7a88.\n'
-        'Reviewed intent merge; no established common Git ancestor. Historical notes: Git tag v1.4.1-beta.\n'
+        'Reviewed intent merge; no established common Git ancestor. Historical notes: Git tag v1.4.2-beta.\n'
         'Studio-derived DSP base: 76b2e0a762a6b0d73a9d512a68e2282fb29207cb.\n'
         'One GUI selects one active output; switching stops and cleans the old session.\n'
         'Existing Studio PCM path and separate PC Studio-derived XInput path are preserved.\n'
@@ -157,7 +158,7 @@ def verify_package(folder):
 def portable(folder):
     folder = Path(folder).resolve()
     verify_package(folder)
-    target = folder.parent / 'Pad5Light-1.4.1-beta-Windows-x64.zip'
+    target = folder.parent / 'Pad5Light-1.4.2-beta-Windows-x64.zip'
     with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(p for p in folder.rglob('*') if p.is_file()):
             archive.write(path, path.relative_to(folder.parent))

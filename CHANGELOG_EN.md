@@ -2,6 +2,10 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.2 Beta — 2026-12-03
+
+- Added connection-error and rumble test logs for SwitchLight and APEX 6 Pro.
+
 ## Pad5Light 1.4.1 Beta — 2026-12-03
 
 - Added separate Bluetooth Switch outputs for linear and rotary motors.

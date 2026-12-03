@@ -14,6 +14,7 @@ import threading
 import time
 
 import numpy as np
+import rumble_diagnostics as diag
 
 from live_gain import GainMailbox
 from studio_pipeline import StudioPipeline
@@ -25,9 +26,9 @@ class _ApexWaveformTransport:
     frame_samples = 384  # 8 ms of 48 kHz stereo input per receiver report.
     lookback_reports = 2  # The decimator uses 768 samples preceding this frame.
 
-    def __init__(self, selection):
+    def __init__(self, selection, boost_percent):
         from apex_haptics import ApexGripEncoder, ApexGripTransport
-        self.encoder = ApexGripEncoder()
+        self.encoder = ApexGripEncoder(boost_percent)
         self.receiver = ApexGripTransport(selection)
 
     def open(self, cancelled):
@@ -84,6 +85,11 @@ class HidHapticsBackend:
         self._first_stamp = None
         self._deadline = None
         self.skipped_reports = 0
+        self._capture_stage = 'setup'
+        self._wire_stage = 'setup'
+        self._capture_stats = self._write_stats = (0, None)
+        self._session_started = time.time_ns()
+        self._reported_timeouts = set()
 
     def start(self, lease):
         with self._lifecycle:
@@ -118,11 +124,27 @@ class HidHapticsBackend:
             message += f' · 출력 지연으로 건너뛴 패킷 {self.skipped_reports}개'
         return BackendState(ready=ready, finished=self._finished.is_set(), error=error, message=message)
 
-    def _record(self, exc):
-        message = str(exc) or type(exc).__name__
+    def _record(self, exc, stage='unknown', prefix=''):
+        message = prefix + (str(exc) or type(exc).__name__)
         with self._errors_lock:
             if message not in self._errors:
                 self._errors.append(message)
+        route = self.settings.get('diagnostic_route')
+        if route in ('switch_haptics','switch_rotary','apex6pro') and isinstance(exc,Exception):
+            now = time.perf_counter()
+            packets, captured = self._capture_stats
+            writes, written = self._write_stats
+            fault = dict(session=self._session_started, utc_ms=diag.utc_ms(), stage=stage,
+                         capture_mode=getattr(self.settings.get('capture'), 'mode', None),
+                         capture_stage=self._capture_stage, output_stage=self._wire_stage,
+                         deadline_remaining_ms=(None if self._deadline is None else
+                                                round((self._deadline-self._clock())*1000,1)),
+                         exception=diag.describe_error(exc), capture_packets=packets,
+                         last_capture_age_ms=None if captured is None else round((now-captured)*1000,1),
+                         completed_writes=writes, skipped_reports=self.skipped_reports,
+                         last_write_age_ms=None if written is None else round((now-written)*1000,1),
+                         expiry_ms=round(self._stale*1000), queue_depth=self._queue.qsize() if self._queue is not None else None)
+            diag.publish_fault(route, self.settings.get('output_device'), fault)
 
     def _check_fresh(self, stamp):
         if (isinstance(stamp, bool) or not isinstance(stamp, Real) or
@@ -157,6 +179,7 @@ class HidHapticsBackend:
                 return
             # A receiver handshake can take longer than an entire audio expiry
             # interval. Begin capture only after the selected transport is open.
+            self._capture_stage = 'capture_open'
             self._capture = self._make_capture(capture)
             self._capture.open()
             if not self._cancel.is_set():
@@ -164,7 +187,7 @@ class HidHapticsBackend:
                 self._produce(pipeline)
         except Exception as exc:
             if not self._cancel.is_set():
-                self._record(exc)
+                self._record(exc, self._capture_stage)
         finally:
             self.request_stop()
             if writer is not None:
@@ -178,6 +201,7 @@ class HidHapticsBackend:
         used = 0
         oldest = previous = None
         while not self._cancel.is_set():
+            self._capture_stage = 'capture_read'
             packet = self._capture.read()
             if self._cancel.is_set():
                 return
@@ -185,6 +209,8 @@ class HidHapticsBackend:
                 self._cancel.wait(.002)
                 continue
             stamp = packet.captured_at
+            self._capture_stats = (self._capture_stats[0]+1, time.perf_counter())
+            self._capture_stage = 'input_validation'
             self._check_fresh(stamp)
             if previous is not None and stamp < previous:
                 raise ValueError('HID audio input timestamp moved backwards')
@@ -199,6 +225,7 @@ class HidHapticsBackend:
             pending = self.gains.take()
             if pending is not None:
                 pipeline.studio = replace(pipeline.studio, intensity=pending[0], haptics_gain=pending[1])
+            self._capture_stage = 'studio_processing'
             waveform = pipeline.process(pcm).waveform
             if self._cancel.is_set():
                 return
@@ -215,6 +242,7 @@ class HidHapticsBackend:
                 offset += count
                 used += count
                 if used == len(frame):
+                    self._capture_stage = 'enqueue'
                     try:
                         self._queue.put_nowait((oldest, frame))
                     except queue.Full:
@@ -241,10 +269,12 @@ class HidHapticsBackend:
             queue_target = max(2, math.ceil(.040 / period))
             if self._cancel.is_set():
                 return
+            self._wire_stage = 'device_open'
             self._transport.open(self._wire_cancelled)
             self._opened.set()
             due = None
             while not self._cancel.is_set():
+                self._wire_stage = 'audio_deadline'
                 self._wake.clear()
                 if self._cancel.is_set():
                     break
@@ -279,7 +309,9 @@ class HidHapticsBackend:
                 self._deadline = oldest + self._stale
                 if self._cancel.is_set():
                     break
+                self._wire_stage = 'device_write'
                 self._transport.write_waveform(waveform)
+                self._write_stats = (self._write_stats[0]+1, time.perf_counter())
                 history.append(stamp)
                 # Anchor to the sample clock across sub-ms scheduling jitter.
                 # After a long stall rebase; never drain the backlog in a burst.
@@ -288,7 +320,7 @@ class HidHapticsBackend:
                 due = max(nominal, completed + period - min(.001, period * .1))
         except Exception as exc:
             if not self._cancel.is_set():
-                self._record(exc)
+                self._record(exc, self._wire_stage)
         finally:
             self.request_stop()
             self._opened.set()
@@ -297,12 +329,14 @@ class HidHapticsBackend:
     def _clean_output(self):
         if self._transport is not None:
             try:
+                stage = 'neutral'
                 if self._transport.neutral() is False:
                     raise OSError('neutral command unconfirmed')
+                stage = 'device_close'
                 if self._transport.close() is False:
                     raise OSError('handle close unconfirmed')
             except Exception as exc:
-                self._record('HID 출력 정리 실패: ' + str(exc))
+                self._record(exc,stage,'HID 출력 정리 실패: ')
             else:
                 self._transport = None
 
@@ -312,7 +346,7 @@ class HidHapticsBackend:
                 if self._capture.close() is False:
                     raise OSError('capture close unconfirmed')
             except Exception as exc:
-                self._record('오디오 입력 정리 실패: ' + str(exc))
+                self._record(exc,'capture_close','오디오 입력 정리 실패: ')
             else:
                 self._capture = None
 
@@ -320,12 +354,18 @@ class HidHapticsBackend:
         self._clean_output()
         self._clean_capture()
 
+    def _report_timeout(self, stage):
+        if stage not in self._reported_timeouts:
+            self._reported_timeouts.add(stage)
+            self._record(TimeoutError('HID worker did not finish before the close timeout'), stage)
+
     def close(self):
         self.request_stop()
         with self._lifecycle:
             if self._thread is not None:
                 self._thread.join(self._close_timeout)
                 if self._thread.is_alive():
+                    self._report_timeout('stop_wait')
                     return False
             if self._retry is None and (self._transport is not None or self._capture is not None):
                 if not self._reported:
@@ -337,6 +377,7 @@ class HidHapticsBackend:
             if self._retry is not None:
                 self._retry.join(self._close_timeout)
                 if self._retry.is_alive():
+                    self._report_timeout('cleanup_wait')
                     return False
                 self._retry = None
             return self._transport is None and self._capture is None
@@ -349,4 +390,6 @@ class SwitchHapticsBackend(HidHapticsBackend):
 
 
 class Apex6ProBackend(HidHapticsBackend):
-    make_transport = _ApexWaveformTransport
+    def make_transport(self, target):
+        from apex_haptics import DEFAULT_GRIP_BOOST
+        return _ApexWaveformTransport(target, self.settings.get('grip_boost', DEFAULT_GRIP_BOOST))

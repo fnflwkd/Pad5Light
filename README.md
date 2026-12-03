@@ -1,10 +1,10 @@
-# Pad5Light 1.4.1 Beta
+# Pad5Light 1.4.2 Beta
 
 **1.4.1 추가 기능** · Bluetooth Switch 리니어·로터리 출력, APEX 6 Pro 전용 동글 오디오햅틱, 출력별 Audio Haptics 기본값 복원.
 
 ![Pad5Light](assets/pad5/banner.png)
 
-[English](README_EN.md) · [다운로드](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.1-beta) · [사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정](SETUP_KO.md) · [업데이트](CHANGELOG.md)
+[English](README_EN.md) · [다운로드](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.2-beta) · [사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정](SETUP_KO.md) · [업데이트](CHANGELOG.md)
 
 게임 소리를 컨트롤러 진동으로 전달하는 Windows 프로그램입니다. 기존 DS5Light에서 이름을 바꾸고 **Studio · Bridge · XInput** 출력을 하나의 프로그램에 통합했습니다.
 

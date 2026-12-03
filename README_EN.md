@@ -1,10 +1,10 @@
-# Pad5Light 1.4.1 Beta
+# Pad5Light 1.4.2 Beta
 
 **New in 1.4.1:** Bluetooth Switch (linear or rotary), APEX 6 Pro receiver audio haptics, and Audio Haptics preset reset.
 
 ![Pad5Light](assets/pad5/banner.png)
 
-[한국어](README.md) · [Download](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.1-beta) · [User guide](docs/USER_GUIDE_EN.md) · [Studio setup](SETUP.md) · [Release notes](CHANGELOG_EN.md)
+[한국어](README.md) · [Download](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.2-beta) · [User guide](docs/USER_GUIDE_EN.md) · [Studio setup](SETUP.md) · [Release notes](CHANGELOG_EN.md)
 
 Turn game audio into controller vibration on Windows. Formerly DS5Light, Pad5Light brings **Studio, Bridge and XInput** outputs into one application.
 

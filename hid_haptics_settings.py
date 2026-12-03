@@ -7,6 +7,7 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from unified_routes import ROUTES, SWITCH_MOTORS
+from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
 from unified_settings import (XInputSettingsPanel, _build_studio_controls, _restore_studio,
                               _studio_settings, validate_hid)
 
@@ -40,7 +41,7 @@ class HidHapticsSettingsPanel(ttk.Frame):
     import_profile = XInputSettingsPanel.import_profile
     _changed = XInputSettingsPanel._changed
 
-    def __init__(self, parent, mode, *, on_change, on_refresh):
+    def __init__(self, parent, mode, *, on_change, on_refresh, on_diagnose):
         super().__init__(parent, padding=10)
         self.mode = mode
         self.root = self.winfo_toplevel()
@@ -64,11 +65,15 @@ class HidHapticsSettingsPanel(ttk.Frame):
         self.device.bind('<<ComboboxSelected>>', self._select_target)
         self.refresh = ttk.Button(area, text='장치 새로고침', command=on_refresh)
         self.refresh.pack(side='left', padx=(8, 0))
+        ttk.Button(self, text='게임 기본 진동 비교 기록…', command=on_diagnose).pack(anchor='w', pady=4)
         self.editable.extend(((self.device, 'readonly'), (self.refresh, 'normal')))
         status = ttk.Label(self, textvariable=self.status)
         status.pack(anchor='w', fill='x', pady=(4, 8))
         studio_area = ttk.Frame(self)
         studio_area.pack(anchor='w')
+        if mode == 'apex6pro':
+            self.number(studio_area, 15, '그립 약한 진동 보정 (100%=기존)', 'grip_boost',
+                        100, 200, DEFAULT_GRIP_BOOST, 5)
         _build_studio_controls(self, studio_area)
         self.bind('<Configure>', lambda event: status.configure(wraplength=max(1, event.width - 24)))
         for variable in self.variables.values():
@@ -79,7 +84,12 @@ class HidHapticsSettingsPanel(ttk.Frame):
 
     def document(self):
         studio, selected = self.settings()
-        return {'studio': asdict(studio), 'output_device': selected}
+        return {'studio': asdict(studio), 'output_device': selected, **self.transport_settings()}
+
+    def transport_settings(self):
+        if self.mode == 'apex6pro':
+            return {'grip_boost': validate_grip_boost(int(self.variables['grip_boost'].get()))}
+        return {}
 
     def set_locked(self, locked):
         if self.engine.busy != bool(locked):
@@ -90,6 +100,8 @@ class HidHapticsSettingsPanel(ttk.Frame):
         self._restoring = True
         try:
             _restore_studio(self, studio)
+            if self.mode == 'apex6pro':
+                self.variables['grip_boost'].set(value.get('grip_boost', DEFAULT_GRIP_BOOST))
             self._selected = selected
             self._show_targets()
             self.status.set('출력 정지 상태에서 새로고침 후 장치를 선택하세요.' if selected is None else

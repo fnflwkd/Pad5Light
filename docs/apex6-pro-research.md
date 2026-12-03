@@ -26,5 +26,13 @@ Pad5Light는 수신기 경로와 UUID를 시작 시, 재생 중 약 250 ms마다
 
 ## 출처와 라이선스
 
+### 게임 기본 진동 혼합 조사 (Windows)
+
+APEX 전용 HID 경로에서 Pad5Light가 가진 입력은 캡처 오디오뿐이다. XInputGetState의 반환값에는 게임이 보낸 모터 속도가 없다. ApexSenseBridge는 가상 DualSense가 받은 게임 피드백을 사용하고, Native XInput 모드에서는 브리지가 대기한다. 이 방식에서 가상 장치를 빼면 게임 피드백의 출처도 사라진다. [Microsoft XInput](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput) · [ApexSenseBridge](https://github.com/ReynArts/ApexSenseBridge/blob/stable/README.md)
+
+Flydigi Space Station의 X-Haptics 설정과 별도 X-Haptics Guard의 엔진 호출도 확인했다. Guard의 Mix는 여러 앱의 소리를 합치는 캡처 선택이다. 확인한 엔진 제어 API와 공식 도움말에서 다른 프로세스가 실제 패드에 보낸 두 모터의 값을 구독하는 인터페이스를 찾지 못했다. [Guard 엔진 API](https://github.com/Emrise-r/flydigi-xhaptic-controller/blob/main/docs/HOW-IT-WORKS.md) · [Flydigi 도움말](https://help.flydigi.com/docs/qi-chang-jian-wen-ti-OsjL)
+
+게임 수정·가상 패드·추가 드라이버 없이 조사하기 위해 Windows USB ETW의 UCX bulk/interrupt 완료 이벤트 28·29를 읽는 선택형 진단을 추가했다. 사용자가 비교 창에서 USB 관찰을 선택한 동안 실행한다. 이 PC에는 APEX 수신기가 없어 실제 게임 진동 요청, 출력 중 명시적 정지, 선택한 수신기와 명령의 관계는 실측이 필요하다. [Microsoft USB 추적](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/how-to-capture-a-usb-event-trace) · [실기 테스트 안내](rumble-field-test-ko.md)
+
 - openflydigi 기준 커밋 `5e2ace80c1131255dac237854b6f60eee7196000`. GPA6 및 리샘플링 자료는 Mikalai Kaliaha의 MIT 파일이다. Pad5Light는 Windows HIDAPI 바인딩, 벡터화 FIR, 수신기 식별 및 그립 전용 ACK 정리를 구현했다. 참조 패킷과 실측 fixture는 CC0-1.0이다. [gpa6.py](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/flydigi/gpa6.py) · [waveform.py](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/flydigi/waveform.py) · [파일별 라이선스](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/REUSE.toml) · [배포 고지](../licenses/openflydigi-MIT.txt)
 - ApexSenseBridge 커밋 `49d23b7061e37b8edfe88afe1a561fc62d55d865`의 Windows 실기 지원 표와 장치 식별 정의를 대조했다. 해당 프로젝트의 코드와 바이너리는 포함하지 않았다. [ApexSenseBridge 원본](https://github.com/ReynArts/ApexSenseBridge/tree/49d23b7061e37b8edfe88afe1a561fc62d55d865) · [GPL-3.0-or-later 고지](https://github.com/ReynArts/ApexSenseBridge/blob/49d23b7061e37b8edfe88afe1a561fc62d55d865/LICENSE)

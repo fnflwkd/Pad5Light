@@ -16,6 +16,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Tcl preflight failed; build from an environment with access to the Python Tcl/Tk installation' }
 & $PythonExe scripts/build_studio_runtime.py
 if ($LASTEXITCODE -ne 0) { throw 'Native Studio runtime build failed' }
+& "$PSScriptRoot/work/native_toolchain/zig-windows-x86_64-0.13.0/zig.exe" cc -std=c11 -O2 native/rumble_probe.c -ladvapi32 -o build/native/RumbleProbe.exe
+if ($LASTEXITCODE -ne 0) { throw 'USB observation helper build failed' }
+& "$PSScriptRoot/build/native/RumbleProbe.exe" --self-test
+if ($LASTEXITCODE -ne 0) { throw 'USB observation decoder self-test failed' }
 & "$PSScriptRoot/native/build-vigem.ps1" -PythonExe $PythonExe
 if ($LASTEXITCODE -ne 0) { throw 'Native ViGEm client build failed' }
 & $PythonExe scripts/build_qa134_helper.py --receipt build/unified-helper-build.json
@@ -34,7 +38,7 @@ Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'vendor') -Recurse -File | W
     New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $destination
 }
-& $PythonExe -m PyInstaller --noconfirm --clean --onedir --windowed --name Pad5Light --distpath $DistPath --workpath build/unified-pyinstaller --specpath build --icon "$PSScriptRoot/assets/pad5/pad5light.ico" --add-data "$PSScriptRoot/assets/pad5/pad5light.ico;assets/pad5" --add-data "$PSScriptRoot/assets/dualsense-ui.png;assets" --version-file "$PSScriptRoot/pad5_version_info.txt" --add-data "$PSScriptRoot/build/pad5-vendor;vendor" --add-data "$PSScriptRoot/build/unified-build-inputs.json;." --add-binary "$PSScriptRoot/ProcessCapture.exe;." --add-binary "$PSScriptRoot/build/native/studio_runtime.dll;native" --exclude-module matplotlib --exclude-module pandas --exclude-module torch --exclude-module IPython "$PSScriptRoot/unified_app.py"
+& $PythonExe -m PyInstaller --noconfirm --clean --onedir --windowed --name Pad5Light --distpath $DistPath --workpath build/unified-pyinstaller --specpath build --icon "$PSScriptRoot/assets/pad5/pad5light.ico" --add-data "$PSScriptRoot/assets/pad5/pad5light.ico;assets/pad5" --add-data "$PSScriptRoot/assets/dualsense-ui.png;assets" --version-file "$PSScriptRoot/pad5_version_info.txt" --add-data "$PSScriptRoot/build/pad5-vendor;vendor" --add-data "$PSScriptRoot/build/unified-build-inputs.json;." --add-binary "$PSScriptRoot/ProcessCapture.exe;." --add-binary "$PSScriptRoot/build/native/studio_runtime.dll;native" --add-binary "$PSScriptRoot/build/native/RumbleProbe.exe;native" --exclude-module matplotlib --exclude-module pandas --exclude-module torch --exclude-module IPython "$PSScriptRoot/unified_app.py"
 if ($LASTEXITCODE -ne 0) { throw 'Unified PyInstaller build failed' }
 # This is a startup runtime input loaded next to sys.executable; bind it before
 # recording the receipt, not only when collecting documents/notices afterward.

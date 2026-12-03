@@ -32,6 +32,7 @@ class UnifiedApp(App):
     def __init__(self, root, *, settings_dir=None, coordinator=None, enumerate_devices=True, auto_tasks=True):
         self._integrated_ready = False
         self._close_requested = False
+        self.rumble_window = None
         self._poll_id = None
         self._status_key = None
         self._auto_tasks = auto_tasks
@@ -43,7 +44,7 @@ class UnifiedApp(App):
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.1 Beta · Studio / Bridge / XInput / Switch / APEX 6 Pro')
+        root.title('Pad5Light 1.4.2 Beta · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
         # Spinboxes do not inherit TEntry's dark field on the clam theme.
         # Set both sides of the contrast pair, including locked controls.
         style = ttk.Style(root)
@@ -85,10 +86,11 @@ class UnifiedApp(App):
         self.bridge_panel.set_output_devices(self.ds)
         self.tabs.add(self.bridge_panel, text='Bridge 출력 설정')
         self.hid_panels = {}
-        for mode, title in (('switch_haptics', 'Switch 리니어 출력 설정'), ('switch_rotary', 'Switch 로터리 출력 설정'),
+        for mode, title in (('switch_haptics', 'SwitchLight 리니어 출력 설정'), ('switch_rotary', 'SwitchLight 로터리 출력 설정'),
                             ('apex6pro', 'APEX 6 Pro 출력 설정')):
             panel = HidHapticsSettingsPanel(self.tabs, mode, on_change=self.schedule_session,
-                                            on_refresh=lambda key=mode: self.refresh_hid_targets(key))
+                                            on_refresh=lambda key=mode: self.refresh_hid_targets(key),
+                                            on_diagnose=lambda key=mode: self.show_rumble_diagnostics(key))
             panel.restore(self.output_store.value[mode])
             self.tabs.add(panel, text=title, state='hidden')
             self.hid_panels[mode] = panel
@@ -230,6 +232,15 @@ class UnifiedApp(App):
         if panel is not None:
             self.tabs.select(panel)
             panel.refresh.focus_set()
+
+    def show_rumble_diagnostics(self, route):
+        if self.rumble_window and self.rumble_window.route != route and (
+                self.rumble_window.recording is None or self.rumble_window.saved):
+            self.rumble_window.close()
+        if self.rumble_window is None:
+            from rumble_diagnostic_ui import DiagnosticWindow
+            self.rumble_window = DiagnosticWindow(self, route)
+        self.rumble_window.win.lift()
 
     def hid_discovery_pending(self):
         return any(panel.refreshing for panel in self.hid_panels.values())
@@ -424,7 +435,7 @@ class UnifiedApp(App):
             panel = self.hid_panels[mode]
             studio, output_device = panel.settings()
             return dict(capture=capture, controls=deepcopy(self.controls), studio=studio,
-                        output_device=output_device,
+                        output_device=output_device, diagnostic_route=mode, **panel.transport_settings(),
                         capture_name=None if pid or self.source.get() == AUTO else self.source.get())
         if mode == 'ds5bridgelight':
             studio, contract = self.bridge_panel.settings()
@@ -526,6 +537,11 @@ class UnifiedApp(App):
                 ready, error = self.resources.poll()
                 self.coordinator.set_start_barrier(ready, error)
             state = self.coordinator.poll()
+            from rumble_diagnostics import flush_faults
+            try:
+                flush_faults(self.output_store.path.parent)
+            except OSError:
+                self.status.set('최근 진동 오류 기록을 저장할 수 없습니다. 저장 폴더를 확인하세요.')
             self.engine = self.coordinator.ds5_engine
             self.stopping = state.phase == 'stopping'
             discovery_error = self.hid_discovery_error()
@@ -645,6 +661,8 @@ class UnifiedApp(App):
             return App.close(self)
         if not self._close_requested:
             self._close_requested = True
+            if self.rumble_window is not None:
+                self.rumble_window.end('app_closed')
             cancel_recovery = getattr(getattr(self, 'recovery_controller', None), 'closing_requested', None)
             if callable(cancel_recovery):cancel_recovery()
             self.stop()
@@ -675,7 +693,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.1 Beta · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.2 Beta · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')

@@ -34,14 +34,21 @@ def default_bridge():
             'max_packet_frames': 4800, 'step_interval_ms': 5, 'output_device': None}
 
 
-def default_hid():
-    return {'studio': asdict(StudioSettings()), 'output_device': None}
+def default_hid(mode):
+    value = {'studio': asdict(StudioSettings()), 'output_device': None}
+    if mode == 'apex6pro':
+        from apex_haptics import DEFAULT_GRIP_BOOST
+        value['grip_boost'] = DEFAULT_GRIP_BOOST
+    return value
 
 
 def validate_hid(mode, value):
     if mode not in HID_MODES or not isinstance(value, dict) or not isinstance(value.get('studio'), dict):
         raise ValueError('Invalid HID output settings')
     studio = StudioSettings(**value['studio'])
+    if mode == 'apex6pro':
+        from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
+        validate_grip_boost(value.get('grip_boost', DEFAULT_GRIP_BOOST))
     selected = value.get('output_device')
     if selected is None:
         return studio, None
@@ -54,7 +61,7 @@ def validate_hid(mode, value):
 
 def default_document():
     return {'version': 2, 'selected_output': 'ds5light', 'xinput': default_xinput(),
-            'bridge': default_bridge(), **{mode: default_hid() for mode in HID_MODES},
+            'bridge': default_bridge(), **{mode: default_hid(mode) for mode in HID_MODES},
             'legacy_xinput': None, 'legacy_unified': None}
 
 
@@ -135,10 +142,12 @@ def validate_document(value):
             result['selected_output'] = 'switch_rotary'
     for mode in HID_MODES:
         if value['version'] == 1 or mode not in result:
-            result[mode] = default_hid()
+            result[mode] = default_hid(mode)
         else:
             _, selected = validate_hid(mode, result[mode])
             result[mode]['output_device'] = selected
+            if mode == 'apex6pro' and 'grip_boost' not in result[mode]:
+                result[mode]['grip_boost'] = default_hid(mode)['grip_boost']
     return result
 
 

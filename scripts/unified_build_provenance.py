@@ -31,7 +31,7 @@ def extra_inputs():
     for name in ('vendor', 'native/vigem-client'):
         paths.extend(tree_files(ROOT / name))
     paths.extend(ROOT / name for name in (
-        'native/build-vigem.ps1', 'native/package-vigem.py', 'build_unified.ps1',
+        'native/build-vigem.ps1', 'native/package-vigem.py', 'native/rumble_probe.c', 'build_unified.ps1',
         'scripts/build_studio_runtime.py', 'scripts/build_provenance.py',
         'scripts/unified_build_provenance.py', 'scripts/package_unified.py',
         'scripts/build_qa134_helper.py', 'scripts/verify_unified_qa134.py',
@@ -61,6 +61,7 @@ def create_snapshot(path):
     validate_vigem()
     snapshot = base.create_snapshot(path)
     snapshot.update(application=APPLICATION, unified_profile=3, extra_inputs=extra_inputs(),
+                    rumble_probe_sha256=digest(ROOT/'build/native/RumbleProbe.exe'),
                     helper_build=verify_helper(ROOT, receipt_path=HELPER_RECEIPT))
     Path(path).write_text(json.dumps(snapshot, indent=2), encoding='utf-8')
     return snapshot
@@ -70,6 +71,8 @@ def validate_inputs(snapshot):
     if snapshot.get('application') != APPLICATION or snapshot.get('unified_profile') != 3:
         raise ValueError('Missing or unsupported unified build profile')
     base.validate_inputs(snapshot)
+    if snapshot.get('rumble_probe_sha256') != digest(ROOT/'build/native/RumbleProbe.exe'):
+        raise RuntimeError('USB observation helper changed; rebuild Pad5Light')
     validate_vigem()
     if snapshot.get('helper_build') != verify_helper(ROOT, receipt_path=HELPER_RECEIPT):
         raise RuntimeError('Process capture helper build receipt changed; rebuild Pad5Light')
@@ -93,6 +96,7 @@ def record_build(folder):
         'default_config.json': snapshot['extra_inputs']['default_config.json'],
         '_internal/native/studio_runtime.dll': snapshot['binaries']['build/native/studio_runtime.dll'],
         '_internal/ProcessCapture.exe': snapshot['binaries']['ProcessCapture.exe'],
+        '_internal/native/RumbleProbe.exe': snapshot['rumble_probe_sha256'],
     }
     checks.update({'_internal/' + name: expected for name, expected in snapshot['extra_inputs'].items()
                    if name.startswith(('vendor/', 'assets/'))})

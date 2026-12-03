@@ -11,6 +11,7 @@ import threading
 import time
 
 import numpy as np
+import rumble_diagnostics
 
 
 NINTENDO_VID = 0x057E
@@ -300,6 +301,11 @@ class SwitchTransport:
         written = self._device.write(report)
         if type(written) is not int or written < len(report):
             raise OSError('Incomplete Switch Bluetooth HID output report')
+        recording = rumble_diagnostics.active
+        if recording is not None:
+            route = 'switch_rotary' if self.rotary is not None else 'switch_haptics'
+            if recording.route == route and recording.target == self.target.to_document():
+                recording.sent(report[:10])
 
     def _command(self, command, data=b''):
         # A new handle can already have queued input, especially when a game

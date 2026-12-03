@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 
 XINPUT_BT_GUIDE = 'Xbox 호환 패드는 Bluetooth 연결 후 Windows에서 XInput 진동을 지원하면 사용할 수 있습니다.'
-SWITCH_BT_GUIDE = 'Bluetooth로 연결하고 Switch Pro 호환 진동 명령을 받는 패드를 선택하세요. 모델별 실기 미검증입니다.'
+SWITCH_BT_GUIDE = ('Bluetooth로 연결하고 Switch Pro 호환 진동 명령을 받는 패드를 선택하세요.\n'
+                   '두 모드는 게임 소리로 진동을 만듭니다. 게임 기본 진동 혼합은 지원하지 않습니다.')
 SWITCH_MOTORS = {'switch_haptics': 'linear', 'switch_rotary': 'rotary'}
 
 
@@ -42,11 +43,11 @@ ROUTES = {
         'Studio 동글 설정·리매핑·Xbox 호환 모드는\nDS5Light 출력에서 사용할 수 있습니다.\n\n'
         '게임 진동 입력·혼합 / Flydigi 트리거 전송:\n실제 장치 연결 미구현 · 모의 계약만 보존됩니다.'),
     'switch_haptics': OutputRoute(
-        'Switch · 리니어 모터 (Bluetooth)',
+        'SwitchLight · 리니어 모터 (Bluetooth)',
         'PC 억제 → PC Studio 유래 DSP → 좌우 대역별 Switch 진동',
         '리니어 모터 패드용입니다. 좌우 손잡이의 저음·고음 강도를 각각 보냅니다.\n' + SWITCH_BT_GUIDE),
     'switch_rotary': OutputRoute(
-        'Switch · 로터리 모터 (Bluetooth)',
+        'SwitchLight · 로터리 모터 (Bluetooth)',
         'PC 억제 → PC Studio 유래 DSP → 모터 강도 변환 → Switch 진동',
         '로터리 모터 패드용입니다. 소리에서 추출한 하나의 진동 강도를 양쪽 손잡이에 보냅니다.\n' + SWITCH_BT_GUIDE),
     'apex6pro': OutputRoute(

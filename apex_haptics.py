@@ -14,6 +14,7 @@ import threading
 import time
 
 import numpy as np
+import rumble_diagnostics
 
 
 VID = 0x37D7
@@ -22,6 +23,14 @@ USAGE_PAGE = 0xFFA0
 NAME = "Flydigi APEX 6 Pro"
 PACKET_SECONDS = 0.008
 FRAMES_PER_PACKET = 384
+DEFAULT_GRIP_BOOST = 150
+
+
+def validate_grip_boost(value):
+    if type(value) is not int or not 100 <= value <= 200:
+        raise ValueError('APEX 그립 보정은 100~200%의 정수로 입력하세요.')
+    return value
+
 _MAGIC = b"\x5a\xa5"
 _GRIPS = 0x98  # Interpolated playback, both grips enabled, trigger lane disabled.
 _ENABLE = b"\x01\x12\x02\x40\x00"
@@ -56,7 +65,8 @@ class ApexGripEncoder:
     350 Hz Blackman-windowed low-pass, unity DC gain, 8 ms group delay. The
     worker paces complete packets. It discards the partial tail at stop/reset.
     """
-    def __init__(self):
+    def __init__(self, boost_percent=100):
+        self.gain = validate_grip_boost(boost_percent) / 100
         self.reset()
 
     def reset(self):
@@ -77,6 +87,9 @@ class ApexGripEncoder:
         windows = np.lib.stride_tricks.sliding_window_view(joined, len(_FIR), axis=0)
         samples = np.einsum("nct,t->nc", windows[47::48], _FIR)
         self._history = joined[1 - len(_FIR):].copy()
+        if self.gain != 1:
+            # Unity at full scale, requested small-signal gain near silence.
+            samples = self.gain * samples / (1 + (self.gain - 1) * np.abs(samples))
         return [_pack_grips(group) for group in samples.reshape(-1, 8, 2)]
 
 
@@ -364,6 +377,9 @@ class ApexGripTransport:
                 self._next_identity = time.perf_counter() + .25
             _check_cancel(self._cancelled)
             self._receiver.send(payload)
+            recording = rumble_diagnostics.active
+            if recording is not None and recording.route == 'apex6pro' and recording.target == self.target:
+                recording.sent(payload)
         except BaseException:
             self._armed = False
             raise
@@ -376,6 +392,9 @@ class ApexGripTransport:
             neutral_error = None
             try:
                 self._receiver.send(_NEUTRAL)
+                recording = rumble_diagnostics.active
+                if recording is not None and recording.route == 'apex6pro' and recording.target == self.target:
+                    recording.sent(_NEUTRAL)
             except OSError as exc:
                 neutral_error = exc
             # Setup and disable ACKs share the same untagged opcode/status.

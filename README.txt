@@ -1,4 +1,4 @@
-Pad5Light 1.4.1 Beta
+Pad5Light 1.4.2 Beta
 
 User guide: docs/USER_GUIDE_EN.md
 Original DS5Light Studio settings, profiles and slots: SETUP.md

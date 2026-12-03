@@ -2,6 +2,10 @@
 
 [English](CHANGELOG_EN.md)
 
+## Pad5Light 1.4.2 Beta — 2026-12-03
+
+- SwitchLight·APEX 6 Pro의 연결 오류 및 진동 테스트 로그를 추가했습니다.
+
 ## Pad5Light 1.4.1 Beta — 2026-12-03
 
 - Bluetooth Switch 호환 패드의 리니어·로터리 모터 출력을 추가했습니다. 출력 목록에서 직접 선택할 수 있습니다.
