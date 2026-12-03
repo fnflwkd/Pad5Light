@@ -4,7 +4,8 @@ import threading
 import time
 import numpy as np
 from xinput_capture import CaptureSession
-from xinput_output import RumbleOutput
+from xinput_output import RumbleOutput, XInputBackend, record_xinput_event
+from xinput_receiver import ReceiverTrace
 from xinput_pipeline import HapticsPipeline
 
 
@@ -36,12 +37,18 @@ class XInputEngine:
         self._pending_output = None
         self._status = EngineStatus()
         self._external_cancel = None
+        self._receiver = None
 
     def _is_cancelled(self):
         return self._cancel.is_set() or (self._external_cancel is not None and self._external_cancel.is_set())
 
     def snapshot(self):
         with self._lock:
+            if self._status.running and self._receiver:
+                state = self._receiver.state
+                label = {'starting':'준비 중', 'observing':'관찰 중',
+                         'E_start_5':'권한 부족 · 관리자 권한으로 다시 실행'}.get(state, state)
+                return replace(self._status, message=f'{self._status.message} · 리시버 USB {label}')
             return self._status
 
     def _set(self, **values):
@@ -148,7 +155,8 @@ class XInputEngine:
         return errors
 
     def _run(self, config, controls, studio, motors, slot):
-        capture = output = None
+        record_xinput_event('start', slot, capture_mode=getattr(config, 'mode', None))
+        capture = output = receiver = None
         error = ''
         packets = 0
         try:
@@ -168,6 +176,10 @@ class XInputEngine:
                 return
             output = self._output_factory(update_interval=motors.update_ms / 1000,
                                           stale_timeout=motors.stale_ms / 1000)
+            if isinstance(getattr(output, 'backend', None), XInputBackend):
+                receiver = ReceiverTrace(slot)
+                receiver.start()
+                self._receiver = receiver
             # Stop and arm serialize here so Stop during startup cannot re-arm.
             with self._lock:
                 if self._is_cancelled():
@@ -197,6 +209,10 @@ class XInputEngine:
                     raise RuntimeError('캡처 입력이 오래되어 출력을 정지했습니다')
                 pcm = np.frombuffer(packet.pcm, dtype='<i2').reshape(-1, 2)
                 values, peak = pipeline.process(pcm)
+                record_xinput_event('audio', slot, capture_mode=getattr(config, 'mode', None),
+                                    input_peak_pcm16=max(abs(int(pcm.min())), abs(int(pcm.max()))),
+                                    capture_age_ms=round(age*1000, 2), processed_peak=float(peak),
+                                    requested_low=float(values[0]), requested_high=float(values[1]))
                 if self._is_cancelled():
                     break
                 if not output.submit(*values, captured_at=packet.captured_at):
@@ -240,4 +256,8 @@ class XInputEngine:
                     error = (error + '\n캡처 종료: ' + str(exc)).strip()
                     with self._lock:
                         self._pending_capture = capture
+            if receiver is not None:
+                receiver.stop()
+                self._receiver = None
+            record_xinput_event('end', slot, error=bool(error), packets=packets)
             self._set(message='오류로 정지됨' if error else '정지됨', error=error, packets=packets)

@@ -36,6 +36,11 @@ _MAGIC = b"\x5a\xa5"
 _GRIPS = 0x98  # Interpolated playback, both grips enabled, trigger lane disabled.
 _ENABLE = b"\x01\x12\x02\x40\x00"
 _DISABLE = b"\x01\x12\x00"
+_IDENTITY_LENGTH = {1: 25, 4: 16}
+# Two possible late replies already require three matching exchanges. Beyond
+# that, propagate a new timeout instead of piling on a retransmission. Verified
+# shutdown and a later open remain available on a responsive receiver.
+_PLAYBACK_RETRY_LIMIT = 2
 
 
 def _frame(command, payload=b""):
@@ -68,6 +73,10 @@ class ApexGripEncoder:
     """
     def __init__(self, boost_percent=100):
         self.gain = validate_grip_boost(boost_percent) / 100
+        # Above the original 150% default, add up to 2x more small-signal
+        # gain. The soft knee in encode() still maps full scale to full scale.
+        extra_gain = 1 + max(0, boost_percent - 150) / 50
+        self.gain *= extra_gain
         self.reset()
 
     def reset(self):
@@ -215,6 +224,7 @@ class _PathState:
     def __init__(self):
         self.owner = threading.Lock()
         self.last = {}
+        self.unanswered = Counter()
 
 
 _states = {}
@@ -251,6 +261,20 @@ class _Receiver:
         if self.device.write(b"\x00" + packet) != 33:
             raise OSError("Incomplete APEX receiver HID write")
 
+    def _read(self, timeout):
+        report = bytes(self.device.read(33, timeout))
+        packet = report[1:] if len(report) == 33 and report[0] == 0 else report
+        if len(packet) == 32 and packet[:2] == _MAGIC:
+            cmd = packet[2]
+            if cmd in _IDENTITY_LENGTH and self.state.unanswered[cmd]:
+                try:
+                    _reply(packet, cmd, _IDENTITY_LENGTH[cmd])
+                except OSError:
+                    pass  # An invalid response cannot account for a pending one.
+                else:
+                    self.state.unanswered[cmd] -= 1
+        return report
+
     def ask(self, command, length, payload=b"", *, cancelled=lambda: False, before_send=None):
         packet = _frame(command, payload)
         # The receiver suppresses identical control requests for roughly 100 ms
@@ -265,7 +289,7 @@ class _Receiver:
         # Refuse to mistake an earlier mode ACK for this command. HIDAPI's
         # timed read is bounded also when the controller streams other reports.
         for _ in range(64):
-            if not self.device.read(33, 1):
+            if not self._read(1):
                 break
         else:
             raise OSError("APEX receiver control replies are busy")
@@ -273,11 +297,13 @@ class _Receiver:
         if before_send:
             before_send()
         self.state.last[packet] = time.perf_counter()
+        if command in _IDENTITY_LENGTH:
+            self.state.unanswered[command] += 1
         self.send(packet)
         deadline = time.perf_counter() + .55
         while time.perf_counter() < deadline:
             _check_cancel(cancelled)
-            report = self.device.read(33, 15)
+            report = self._read(15)
             if report:
                 result = _reply(report, command, length)
                 if result is not None:
@@ -285,7 +311,7 @@ class _Receiver:
                     return result
         raise TimeoutError(f"APEX receiver timed out on 0x{command:02x}")
 
-    def identity(self, cancelled=lambda: False):
+    def _identity_once(self, cancelled):
         self.stage = "info"
         info = self.ask(1, 25, cancelled=cancelled)
         if info[:2] != b"\x96\x01" or not (info[24] & 0x80):
@@ -294,6 +320,18 @@ class _Receiver:
         self.stage = "uuid"
         uid = self.ask(4, 16, cancelled=cancelled)
         return validate_target({"path": self.path.decode("utf-8"), "uuid": uid.hex()})
+
+    def identity(self, cancelled=lambda: False, *, expected=None):
+        # Replies have no request ID. At least one answer for each field must
+        # be newer than this check. A delayed reply can cross probes and handle
+        # reopenings; only an actual extra, valid reply pays down the count.
+        rounds = 1 + max(self.state.unanswered.values(), default=0)
+        for _ in range(rounds):
+            target = self._identity_once(cancelled)
+            if expected is not None and target != expected:
+                raise OSError("APEX receiver controller identity changed")
+            expected = target
+        return expected
 
     def close(self):
         if self.device is not None:
@@ -380,8 +418,7 @@ class ApexGripTransport:
         self._next_identity = 0.
 
     def _verify(self, cancelled=lambda: False):
-        if self._receiver.identity(cancelled) != self.target:
-            raise OSError("APEX receiver controller identity changed")
+        self._receiver.identity(cancelled, expected=self.target)
 
     def _record_mode_write(self):
         self._dirty = True
@@ -414,7 +451,8 @@ class ApexGripTransport:
         # the replacement check completes and fresh audio is available.
         if time.perf_counter() + period < self._next_identity:
             return False
-        return self._refresh_identity(during_identity)
+        self._refresh_identity(during_identity)
+        return True
 
     def _refresh_identity(self, during_identity):
         if not self._armed:
@@ -422,10 +460,21 @@ class ApexGripTransport:
         try:
             check = during_identity or self._cancelled
             _check_cancel(check)
-            self._verify(check)
+            recovered = False
+            try:
+                self._verify(check)
+            except TimeoutError:
+                # A receiver may miss one INFO or UUID during playback. Keep
+                # this handle, pause waveform writes, and repeat the full check.
+                # The audio worker continues checking input expiry at each read.
+                _check_cancel(check)
+                if max(self._receiver.state.unanswered.values(), default=0) > _PLAYBACK_RETRY_LIMIT:
+                    raise
+                self._verify(check)
+                recovered = True
             _check_cancel(check)
             self._next_identity = time.perf_counter() + .25
-            return True
+            return recovered
         except BaseException:
             self._armed = False
             raise
@@ -440,8 +489,8 @@ class ApexGripTransport:
         try:
             _check_cancel(self._cancelled)
             if time.perf_counter() >= self._next_identity:
-                self._refresh_identity(during_identity)
-                if during_identity is not None:
+                recovered = self._refresh_identity(during_identity)
+                if recovered or during_identity is not None:
                     # The audio worker may have discarded this frame and FIR
                     # history while the receiver was answering. Start fresh.
                     return False

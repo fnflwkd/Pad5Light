@@ -13,6 +13,7 @@ https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputgetst
 from __future__ import annotations
 
 import ctypes
+from collections import deque
 from dataclasses import dataclass
 import math
 from numbers import Real
@@ -20,6 +21,24 @@ import os
 import threading
 import time
 from typing import Callable, Protocol
+
+# Rolling host-side observations. No audio samples or device identifiers.
+_recent_events = deque(maxlen=32768)
+_events_lock = threading.Lock()
+
+
+def record_xinput_event(kind, slot, **fields):
+    with _events_lock:
+        _recent_events.append(dict(qpc=time.perf_counter(), kind=kind, slot=slot, **fields))
+
+
+def xinput_incident(marker=None):
+    with _events_lock:
+        marker = time.perf_counter() if marker is None else marker
+        recent = [row for row in _recent_events if marker - 60 <= row['qpc'] <= marker]
+    return dict(schema=2, route='xinput', marked_unix=time.time()-(time.perf_counter()-marker), window_seconds=60,
+                events=[dict(ms_before_marker=round((marker-row['qpc'])*1000, 2),
+                             **{k:v for k,v in row.items() if k != 'qpc'}) for row in recent])
 
 
 ERROR_DEVICE_NOT_CONNECTED = 1167
@@ -127,6 +146,7 @@ class XInputBackend:
                 raise ValueError("XInput motor values must be integers from 0 to 65535")
         vibration = _Vibration(low_frequency, high_frequency)
         code = int(self._set_state(slot, ctypes.byref(vibration)))
+        record_xinput_event('XInputSetState', slot, low=low_frequency, high=high_frequency, result=code)
         if code:
             raise XInputError(code, "XInputSetState", slot)
 

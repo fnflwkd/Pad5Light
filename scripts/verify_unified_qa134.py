@@ -43,7 +43,7 @@ def verify(folder):
     check(pe.FILE_HEADER.Machine == 0x8664 and pe.OPTIONAL_HEADER.Subsystem == 2, 'Expected x64 Windows GUI')
     fixed = pe.VS_FIXEDFILEINFO[0]
     check(fixed.FileVersionMS == fixed.ProductVersionMS == 0x10004
-          and fixed.FileVersionLS == fixed.ProductVersionLS == 0x30000, 'Expected Pad5Light 1.4')
+          and fixed.FileVersionLS == fixed.ProductVersionLS == 0x40000, 'Expected Pad5Light 1.4')
     strings = {}
     for group in pe.FileInfo:
         for info in group:
@@ -51,12 +51,12 @@ def verify(folder):
                 strings.update(table.entries)
     check(strings.get(b'ProductName') == b'Pad5Light'
           and strings.get(b'OriginalFilename') == b'Pad5Light.exe'
-          and strings.get(b'ProductVersion') == b'1.4.3-beta', 'Incorrect product identity')
+          and strings.get(b'ProductVersion') == b'1.4.4-beta', 'Incorrect product identity')
     check(fixed.FileFlags & 2, 'Expected prerelease flag')
     resource_ids = {entry.id for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries}
     check({3, 14} <= resource_ids, 'Missing executable icon resources')
     check(not any(folder.rglob('*-test.dll')), 'Do not distribute test DLLs')
-    return dict(passed=True, version='1.4.3-beta', flavor='Studio/Bridge/XInput/Switch BT/APEX6 Pro unified GUI',
+    return dict(passed=True, version='1.4.4-beta', flavor='Studio/Bridge/XInput/Switch BT/APEX6 Pro unified GUI',
                 hid_routes_actual_device_validation=False,
                 bridge_actual_transport_implemented=True, bridge_actual_device_validation=False,
                 bridge_production_start='conditional_manual_raw_with_readonly_preflight',

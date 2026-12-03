@@ -14,6 +14,7 @@ typedef struct { uint64_t controller, device; unsigned link; } Target;
 static Target targets[64];
 static unsigned target_count, output_count, dropped, transfers;
 static int switch_mode;
+static int xinput_mode;
 static TRACEHANDLE reader;
 
 /* UCX event 28/29 v0 manifest fields are packed, including its nested URB. */
@@ -58,6 +59,7 @@ static void WINAPI observe(EVENT_RECORD *r) {
                !b[5] && !b[6] && !b[7]) {
         kind='X'; sig=b+3; len=2;
     } else {
+        if (xinput_mode) return;
         if (sent==33 && n==33 && !b[0]) ++b;
         else if (sent!=32 || n!=32) return;
         if (memcmp(b,"\x5a\xa5\x57\x1b\x98",5) || b[29] || b[30]) return;
@@ -67,8 +69,13 @@ static void WINAPI observe(EVENT_RECORD *r) {
         kind='A'; sig=b; len=32;
     }
     unsigned id=target_id(number(p,w),number(p+w,w),link);
-    if (!id || output_count>=24000) { ++dropped; return; }
+    if (!id || (!xinput_mode && output_count>=24000)) { ++dropped; return; }
     ++output_count;
+    if (xinput_mode) {
+        printf("X %lld %u %u %u\n", (long long)h->TimeStamp.QuadPart, id, sig[0], sig[1]);
+        fflush(stdout);
+        return;
+    }
     char hex[65];
     for (unsigned i=0;i<len;++i) sprintf(hex+2*i,"%02x",sig[i]);
     /* ProcessTrace converts the default timestamp to UTC FILETIME. */
@@ -99,11 +106,20 @@ static int self_test(void) {
         bytes[8*w+8]=1; observe(&record); bytes[8*w+8]=0;
         record.UserDataLength--; observe(&record);
         if (output_count!=before+1) return 1;
+        xinput_mode=1;
+        record.UserDataLength++;
+        record.EventHeader.TimeStamp.QuadPart=12345678;
+        observe(&record);
+        if (output_count!=before+2) return 1;
         bytes[8*w+12]=bytes[data-2]=32; record.UserDataLength=(USHORT)(data+32);
         BYTE *b=bytes+data;
         memset(b,0,32); memcpy(b,"\x5a\xa5\x57\x1b\x98",5);
         memset(b+5,128,24);
         for(unsigned i=2;i<31;++i) b[31]+=b[i];
+        observe(&record);
+        if (output_count!=before+2) return 1; /* XInput trace excludes grip HID reports. */
+        xinput_mode=0;
+        ++before;
         observe(&record); b[31]^=1; observe(&record);
         if (output_count!=before+2) return 1;
         switch_mode=1;
@@ -116,8 +132,9 @@ static int self_test(void) {
 }
 int main(int argc,char **argv) {
     if (argc==2 && !strcmp(argv[1],"--self-test")) return self_test();
-    if (argc!=2 || (strcmp(argv[1],"switch") && strcmp(argv[1],"apex"))) return 2;
+    if (argc!=2 || (strcmp(argv[1],"switch") && strcmp(argv[1],"apex") && strcmp(argv[1],"xinput"))) return 2;
     switch_mode=!strcmp(argv[1],"switch");
+    xinput_mode=!strcmp(argv[1],"xinput");
     struct { EVENT_TRACE_PROPERTIES props; WCHAR name[96]; } config = {0};
     WCHAR name[96];
     swprintf(name,96,L"Pad5Light-Rumble-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
@@ -133,6 +150,7 @@ int main(int argc,char **argv) {
     EVENT_TRACE_LOGFILEW log={0};
     log.LoggerName=name;
     log.ProcessTraceMode=PROCESS_TRACE_MODE_REAL_TIME|PROCESS_TRACE_MODE_EVENT_RECORD;
+    if (xinput_mode) log.ProcessTraceMode |= PROCESS_TRACE_MODE_RAW_TIMESTAMP;
     log.EventRecordCallback=observe;
     reader=OpenTraceW(&log);
     HANDLE worker=NULL;
@@ -145,7 +163,12 @@ int main(int argc,char **argv) {
         if (!worker) err=GetLastError();
     }
     if (!err) {
-        puts("READY"); fflush(stdout);
+        if (xinput_mode) {
+            LARGE_INTEGER frequency;
+            QueryPerformanceFrequency(&frequency);
+            printf("READY %lld\n", (long long)frequency.QuadPart);
+        } else puts("READY");
+        fflush(stdout);
         ULONGLONG start=GetTickCount64();
         do {
             DWORD available=0;
@@ -153,7 +176,7 @@ int main(int argc,char **argv) {
                 immediate_stop=GetTickCount64()-start<200;
                 break;
             }
-        } while (WaitForSingleObject(worker,100)==WAIT_TIMEOUT && GetTickCount64()-start<90000);
+        } while (WaitForSingleObject(worker,100)==WAIT_TIMEOUT && (xinput_mode || GetTickCount64()-start<90000));
     }
     ULONG stopped=ControlTraceW(session,name,&config.props,EVENT_TRACE_CONTROL_STOP);
     if (stopped && reader!=INVALID_PROCESSTRACE_HANDLE) CloseTrace(reader);

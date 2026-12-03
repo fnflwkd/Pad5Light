@@ -15,8 +15,9 @@ from tkinter import ttk, messagebox, filedialog
 from core import Controls
 from xinput_capture import CaptureConfig, list_loopback_devices, process_capture_supported
 from xinput_engine import XInputEngine
-from xinput_output import XInputBackend
-from xinput_pipeline import StudioSettings, MotorSettings, HapticsPipeline, validate_controls
+from xinput_output import XInputBackend, xinput_incident
+from xinput_pipeline import (StudioSettings, MotorSettings, HapticsPipeline, validate_controls,
+                             MOTOR_CURVE_REVISION, migrate_motor_curve)
 from process_list import process_identity
 
 TITLE = 'XInputLight · 오디오햅틱 실험 빌드'
@@ -148,6 +149,7 @@ class App:
         self.start_button = ttk.Button(buttons, text='시작', command=self.start)
         self.start_button.pack(side='left', ipadx=25, ipady=5)
         ttk.Button(buttons, text='정지', command=self.engine.stop).pack(side='left', padx=10, ipadx=25, ipady=5)
+        ttk.Button(buttons, text='이상 진동 로그 저장…', command=self.export_incident).pack(side='left')
         ttk.Label(buttons, text='설정은 다음 시작부터 적용 · Esc = 정지').pack(side='right')
         root.bind('<Escape>', lambda _: self.engine.stop())
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -276,6 +278,37 @@ class App:
         except Exception as exc:
             messagebox.showerror('시작할 수 없습니다', str(exc), parent=self.root)
 
+    def export_incident(self):
+        import time
+        import xinput_receiver
+        marker = time.perf_counter()
+        report = xinput_incident(marker)
+        observer = xinput_receiver.latest
+        def save():
+            report['receiver'] = (observer.report(marker, report['events']) if observer else
+                                  dict(status='not_started', observations=[]))
+            App._save_incident(self, report)
+        if observer and observer.state in ('starting', 'observing'):
+            # Let UCX deliver its one-second real-time buffers. The button
+            # timestamp is fixed before this wait or the save dialog.
+            self.root.after(1500, save)
+        else:
+            save()
+
+    def _save_incident(self, report):
+        from driver_state import atomic_json
+        path = filedialog.asksaveasfilename(parent=self.root, title='최근 60초 XInput 이상 진동 로그',
+                                            initialfile='xinput-rumble-incident.json',
+                                            defaultextension='.json', filetypes=[('JSON', '*.json')])
+        if path:
+            try:
+                atomic_json(path, report, allow_nan=False)
+                if report['receiver']['status'] == 'E_start_5':
+                    messagebox.showinfo('로그 저장 완료', 'USB 추적 권한이 없어 앱 기록만 저장했습니다. '
+                                        '다음 재현 전 앱을 관리자 권한으로 실행하세요.', parent=self.root)
+            except OSError as exc:
+                messagebox.showerror('로그 저장 실패', str(exc), parent=self.root)
+
     def import_profile(self):
         if self.closing or self.engine.busy:
             return
@@ -304,7 +337,8 @@ class App:
         self._remember_device()
         CONFIG.parent.mkdir(parents=True, exist_ok=True)
         temporary = CONFIG.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'version': 1, 'device': self._saved_device,
+        temporary.write_text(json.dumps({'version': 1, 'motor_curve_revision': MOTOR_CURVE_REVISION,
+                                        'device': self._saved_device,
                                         'values': {k: v.get() for k, v in self.variables.items()}},
                                         ensure_ascii=False, indent=2), encoding='utf-8')
         temporary.replace(CONFIG)
@@ -325,6 +359,7 @@ class App:
                         and (not isinstance(selected['endpoint_id'], str) or not selected['endpoint_id']))):
                     raise ValueError('잘못된 오디오 장치 설정')
                 selected = {key: selected.get(key) for key in ('endpoint_id', 'name')}
+            migrate_motor_curve(data, data['values'])
             for key, value in data['values'].items():
                 if key in self.variables:
                     if isinstance(self.variables[key], tk.BooleanVar) and type(value) is not bool:

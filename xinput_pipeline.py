@@ -11,12 +11,21 @@ from studio_pipeline import StudioPipeline, StudioSettings, validate_controls
 from studio_runtime import StudioRuntime, StudioWaveform
 
 
+MOTOR_CURVE_REVISION = 1
+
+
+def migrate_motor_curve(document, values):
+    """Adopt the new motor curve once, including previously customized curves."""
+    if 'motor_curve_revision' not in document:
+        values['curve'] = MotorSettings().curve
+
+
 @dataclass(frozen=True)
 class MotorSettings:
     master: float = .75
     low_gain: float = 1.
     high_gain: float = .5
-    curve: float = 1.
+    curve: float = 1.3
     energy_ms: float = 20.
     update_ms: float = 10.
     stale_ms: float = 150.

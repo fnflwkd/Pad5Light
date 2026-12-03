@@ -95,7 +95,8 @@ class RotaryEncoder:
         # the carried motor envelope by the loudest current 10-ms stereo RMS
         # so each 40-ms report follows this block's audio, including short hits.
         local_rms = np.sqrt(np.mean(np.square(parts, dtype=np.float64), axis=(1, 2))).max()
-        strength = min(strength, self.motor.settings.master * local_rms)
+        settings = self.motor.settings
+        strength = min(strength, settings.master * min(1., local_rms) ** settings.curve)
         # A clone can use either carrier. Share the 0.5 per-grip budget evenly.
         return _pack_amplitudes(np.full((2, 2), .25 * strength))
 

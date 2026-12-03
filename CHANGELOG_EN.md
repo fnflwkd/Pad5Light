@@ -2,6 +2,11 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.4 Beta — 2026-12-04
+
+- Issue #4: Retry a missed APEX 6 Pro receiver identity reply and resume on the same controller. Increase grip output at 200%.
+- Automatically apply rotary curve 1.3 to reduce faint buzzing from quiet background audio. Hardware verification is needed.
+
 ## Pad5Light 1.4.3 Beta — 2026-12-04
 
 Patch for GitHub issues #2 and #3 covering SwitchLight output, rotary rumble and APEX 6 Pro receiver discovery and output. Hardware verification required.

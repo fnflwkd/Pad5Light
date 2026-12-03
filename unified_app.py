@@ -44,7 +44,7 @@ class UnifiedApp(App):
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.3 Beta · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
+        root.title('Pad5Light 1.4.4 Beta · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
         # Spinboxes do not inherit TEntry's dark field on the clam theme.
         # Set both sides of the contrast pair, including locked controls.
         style = ttk.Style(root)
@@ -700,7 +700,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.3 Beta · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.4 Beta · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')

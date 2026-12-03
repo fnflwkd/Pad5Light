@@ -16,7 +16,7 @@ from tkinter import ttk
 from driver_state import atomic_json
 from unified_routes import HID_MODES, ROUTES, SWITCH_MOTORS
 from xinput_app import App as LegacyXInputUI
-from xinput_pipeline import StudioSettings, MotorSettings
+from xinput_pipeline import StudioSettings, MotorSettings, MOTOR_CURVE_REVISION, migrate_motor_curve
 
 
 MODES = {'Mix': 1, 'Replace': 2, 'Native only': 0}
@@ -60,7 +60,8 @@ def validate_hid(mode, value):
 
 
 def default_document():
-    return {'version': 2, 'selected_output': 'ds5light', 'xinput': default_xinput(),
+    return {'version': 2, 'motor_curve_revision': MOTOR_CURVE_REVISION,
+            'selected_output': 'ds5light', 'xinput': default_xinput(),
             'bridge': default_bridge(), **{mode: default_hid(mode) for mode in HID_MODES},
             'legacy_xinput': None, 'legacy_unified': None}
 
@@ -120,6 +121,8 @@ def validate_document(value):
     # Reject NaN/infinity even inside preserved, currently unused metadata.
     json.dumps(value, allow_nan=False)
     result = deepcopy(value)
+    migrate_motor_curve(value, result['xinput']['motors'])
+    result.setdefault('motor_curve_revision', MOTOR_CURVE_REVISION)
     if value['version'] == 1:
         # Keep all old fields, including unknown extension fields, in a record.
         # Loading is read-only; the store preserves exact bytes before saving v2.
@@ -189,6 +192,7 @@ def migrate_legacy_xinput(document):
         legacy_key = 'motor_' + key if key in ('low_gain', 'high_gain') else key
         if legacy_key in values:
             motors[key] = _number(values[legacy_key])
+    migrate_motor_curve(document, motors)
     result = default_document()
     result['xinput'] = {'studio': studio, 'motors': motors,
                         'slot': _integer(values.get('slot', 0))}
@@ -204,6 +208,7 @@ class UnifiedSettingsStore:
         self.migration_error = None
         self.migrated = False
         self._migration_original = None
+        self._curve_revision_pending = False
         self.backup_path = self.path.with_name(self.path.stem + '.v1.backup.json')
         self.value = default_document()
         try:
@@ -211,6 +216,7 @@ class UnifiedSettingsStore:
                 original = self.path.read_bytes()
                 document = json.loads(original.decode('utf-8'))
                 self.value = validate_document(document)
+                self._curve_revision_pending = 'motor_curve_revision' not in document
                 if document['version'] == 1:
                     self._migration_original = original
                     self.migrated = True
@@ -247,10 +253,12 @@ class UnifiedSettingsStore:
                     backup.write(self._migration_original)
                     backup.flush()
                     os.fsync(backup.fileno())
-        if self._migration_original is None and self.path.exists() and validated == self.value:
+        if (self._migration_original is None and not self._curve_revision_pending
+                and self.path.exists() and validated == self.value):
             return
         atomic_json(self.path, validated, allow_nan=False)
         self.value = validated
+        self._curve_revision_pending = False
         self._migration_original = None
 
 
@@ -320,6 +328,8 @@ class XInputSettingsPanel(ttk.Frame):
         self._on_change = on_change
         self._restoring = False
         self.status = tk.StringVar(master=self, value='XInput 출력 설정 · 시작할 때 적용됩니다.')
+        ttk.Button(self, text='이상 진동 로그 저장…',
+                   command=lambda: LegacyXInputUI.export_incident(self)).pack(anchor='w')
         ttk.Label(self, text='XInputLight 출력', font=('맑은 고딕', 13, 'bold')).pack(anchor='w')
         ttk.Label(self, text='캡처·채널·PC 억제는 오디오햅틱 탭의 공통 설정을 사용합니다.\n'
                   'Studio 동글 없이 PC에서 Studio 유래 DSP와 파형을 처리합니다.',
