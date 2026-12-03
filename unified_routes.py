@@ -6,6 +6,11 @@ contains no device commands, transport factories or automatic fallback.
 from dataclasses import dataclass
 
 
+XINPUT_BT_GUIDE = 'Xbox 호환 패드는 Bluetooth 연결 후 Windows에서 XInput 진동을 지원하면 사용할 수 있습니다.'
+SWITCH_BT_GUIDE = 'Bluetooth로 연결하고 Switch Pro 호환 진동 명령을 받는 패드를 선택하세요. 모델별 실기 미검증입니다.'
+SWITCH_MOTORS = {'switch_haptics': 'linear', 'switch_rotary': 'rotary'}
+
+
 @dataclass(frozen=True)
 class OutputRoute:
     label: str
@@ -31,12 +36,27 @@ ROUTES = {
     'xinputlight': OutputRoute(
         'XInputLight · XInput / Flydigi',
         'PC 억제 → PC Studio 유래 DSP·파형 → 모터 변환 → XInput',
-        'XInputLight: PC에서 Studio 유래 처리를 실행합니다.\n'
+        XINPUT_BT_GUIDE + '\n'
         '모터 변환은 실험 정책 · Studio와 체감 동등성 미검증입니다.\n'
         '세부 조정은 「XInput 출력 설정」 탭에서 변경하세요.\n\n'
         'Studio 동글 설정·리매핑·Xbox 호환 모드는\nDS5Light 출력에서 사용할 수 있습니다.\n\n'
         '게임 진동 입력·혼합 / Flydigi 트리거 전송:\n실제 장치 연결 미구현 · 모의 계약만 보존됩니다.'),
+    'switch_haptics': OutputRoute(
+        'Switch · 리니어 모터 (Bluetooth)',
+        'PC 억제 → PC Studio 유래 DSP → 좌우 대역별 Switch 진동',
+        '리니어 모터 패드용입니다. 좌우 손잡이의 저음·고음 강도를 각각 보냅니다.\n' + SWITCH_BT_GUIDE),
+    'switch_rotary': OutputRoute(
+        'Switch · 로터리 모터 (Bluetooth)',
+        'PC 억제 → PC Studio 유래 DSP → 모터 강도 변환 → Switch 진동',
+        '로터리 모터 패드용입니다. 소리에서 추출한 하나의 진동 강도를 양쪽 손잡이에 보냅니다.\n' + SWITCH_BT_GUIDE),
+    'apex6pro': OutputRoute(
+        'APEX 6 Pro · 전용 수신기',
+        'PC 억제 → PC Studio 유래 DSP → APEX 6 Pro 그립 파형',
+        'APEX 6 Pro 표준 모델의 전용 수신기를 연결하고 장치를 선택하세요.\n'
+        'Space Station의 실시간 진동 출력을 끈 뒤 시작하세요. 그립 선형 모터 출력은 실기 미검증입니다.'),
 }
+
+HID_MODES = (*SWITCH_MOTORS, 'apex6pro')
 
 
 def external_owner(state):

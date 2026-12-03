@@ -1,4 +1,6 @@
-# Pad5Light 1.4.0 Beta 사용 설명서
+# Pad5Light 1.4.1 Beta 사용 설명서
+
+**1.4.1 추가 기능** · Bluetooth Switch 리니어·로터리 출력, APEX 6 Pro 전용 동글 오디오햅틱, 출력별 Audio Haptics 기본값 복원.
 
 [English](USER_GUIDE_EN.md) · [메인](../README.md) · [Studio 설정값·설정법](../SETUP_KO.md)
 

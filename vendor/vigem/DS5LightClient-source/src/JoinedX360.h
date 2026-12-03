@@ -1,8 +1,5 @@
 // DS5Light additions, MIT. Included once in ViGEmClient.cpp.
 // No detached thread, no polling, no callback pointer mutation before join.
-#ifdef DS5LIGHT_TESTING
-#include "TestNotificationIo.h"
-#else
 static BOOL ds5_issue(HANDLE bus, XUSB_REQUEST_NOTIFICATION* request, OVERLAPPED* ov)
 {
     DWORD count = 0;
@@ -15,7 +12,6 @@ static BOOL ds5_finish(HANDLE bus, OVERLAPPED* ov, BOOL wait)
     return GetOverlappedResult(bus, ov, &count, wait);
 }
 static void ds5_cancel(HANDLE bus, OVERLAPPED* ov) { CancelIoEx(bus, ov); }
-#endif
 
 static DWORD WINAPI ds5_x360_receive(LPVOID parameter)
 {

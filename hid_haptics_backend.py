@@ -1,0 +1,352 @@
+"""Exclusive audio-only HID output. Each start binds one selected device.
+
+Capture and Studio DSP run on one worker. The other worker alone opens, writes
+and neutralizes the transport. A stalled read or DSP cannot renew its deadline.
+One wire frame retains the oldest original QPC of its constituent PCM blocks.
+"""
+from collections import deque
+from copy import deepcopy
+from dataclasses import replace
+import math
+from numbers import Real
+import queue
+import threading
+import time
+
+import numpy as np
+
+from live_gain import GainMailbox
+from studio_pipeline import StudioPipeline
+from unified_session import BackendState
+from xinput_capture import CaptureSession, SAMPLE_RATE
+
+
+class _ApexWaveformTransport:
+    frame_samples = 384  # 8 ms of 48 kHz stereo input per receiver report.
+    lookback_reports = 2  # The decimator uses 768 samples preceding this frame.
+
+    def __init__(self, selection):
+        from apex_haptics import ApexGripEncoder, ApexGripTransport
+        self.encoder = ApexGripEncoder()
+        self.receiver = ApexGripTransport(selection)
+
+    def open(self, cancelled):
+        self.receiver.open(cancelled)
+
+    def write_waveform(self, waveform):
+        reports = self.encoder.encode(waveform)
+        if len(reports) != 1:
+            raise ValueError('APEX grip encoder produced an incomplete report')
+        self.receiver.write(reports[0])
+
+    def reset_encoder(self):
+        self.encoder.reset()
+
+    def neutral(self):
+        return self.receiver.stop()
+
+    def close(self):
+        return self.receiver.close()
+
+
+class HidHapticsBackend:
+    """One-shot UnifiedSession owner. Construction and cancellation do no I/O."""
+
+    def __init__(self, settings, *, transport_factory=None, capture_factory=CaptureSession,
+                 pipeline_factory=StudioPipeline, stale_timeout=.150, close_timeout=3.,
+                 clock=time.perf_counter):
+        for value in (stale_timeout, close_timeout):
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value <= 0:
+                raise ValueError('Timeouts must be finite and positive')
+        self.settings = deepcopy(settings)
+        self._make_transport = transport_factory or self.make_transport
+        self._make_capture = capture_factory
+        self._make_pipeline = pipeline_factory
+        self._clock = clock
+        self._stale = stale_timeout
+        self._close_timeout = close_timeout
+        self.gains = GainMailbox()
+        self._cancel = threading.Event()
+        self._ready = threading.Event()
+        self._opened = threading.Event()
+        self._finished = threading.Event()
+        self._wake = threading.Event()
+        self._errors_lock = threading.Lock()
+        self._errors = []
+        self._lifecycle = threading.Lock()
+        self._thread = None
+        self._retry = None
+        self._transport = None
+        self._capture = None
+        self._reported = False
+        self._queue = None
+        self._frame_samples = 0
+        self._first_stamp = None
+        self._deadline = None
+        self.skipped_reports = 0
+
+    def start(self, lease):
+        with self._lifecycle:
+            if self._thread is not None or self._cancel.is_set() or lease.cancelled.is_set():
+                return False
+            self.gains.lease = lease
+            registration = lease.register_cancel_callback(self.request_stop)
+            try:
+                self._thread = threading.Thread(target=self._run, args=(lease, registration),
+                                                name='hid-audio-capture', daemon=True)
+                self._thread.start()
+            except Exception:
+                self._thread = None
+                self.request_stop()
+                lease.unregister_cancel_callback(registration)
+                raise
+        return True
+
+    def request_stop(self):
+        self._cancel.set()
+        self._wake.set()
+
+    def request_gains(self, intensity, haptics_gain):
+        return not self._cancel.is_set() and self.gains.offer(intensity, haptics_gain)
+
+    def snapshot(self):
+        ready = self._ready.is_set() and not self._cancel.is_set()
+        with self._errors_lock:
+            error = '\n'.join(self._errors)
+        message = '오디오햅틱 실행 중' if ready else '오디오·컨트롤러 세션 준비 또는 정리 중'
+        if ready and self.skipped_reports:
+            message += f' · 출력 지연으로 건너뛴 패킷 {self.skipped_reports}개'
+        return BackendState(ready=ready, finished=self._finished.is_set(), error=error, message=message)
+
+    def _record(self, exc):
+        message = str(exc) or type(exc).__name__
+        with self._errors_lock:
+            if message not in self._errors:
+                self._errors.append(message)
+
+    def _check_fresh(self, stamp):
+        if (isinstance(stamp, bool) or not isinstance(stamp, Real) or
+                not 0 <= self._clock() - stamp < self._stale):
+            raise ValueError('HID haptics input timestamp is invalid or expired')
+
+    def _wire_cancelled(self):
+        # The transport rechecks this immediately before each ordinary write,
+        # including after its own encoding and handshake/pacing waits.
+        return self._cancel.is_set() or (self._deadline is not None and self._clock() >= self._deadline)
+
+    def _run(self, lease, registration):
+        writer = None
+        try:
+            target = self.settings.get('output_device')
+            if not target:
+                raise ValueError('출력할 컨트롤러를 목록에서 선택하세요.')
+            if self._cancel.is_set():
+                return
+            capture = self.settings['capture']
+            name = self.settings.get('capture_name')
+            if name is not None:
+                capture = replace(capture, device_name=name)
+            pipeline = self._make_pipeline(self.settings['controls'], self.settings['studio'])
+            if self._cancel.is_set():
+                return
+            candidate = threading.Thread(target=self._write, args=(target,), name='hid-audio-output', daemon=True)
+            candidate.start()
+            writer = candidate
+            self._opened.wait()
+            if self._cancel.is_set():
+                return
+            # A receiver handshake can take longer than an entire audio expiry
+            # interval. Begin capture only after the selected transport is open.
+            self._capture = self._make_capture(capture)
+            self._capture.open()
+            if not self._cancel.is_set():
+                self._ready.set()
+                self._produce(pipeline)
+        except Exception as exc:
+            if not self._cancel.is_set():
+                self._record(exc)
+        finally:
+            self.request_stop()
+            if writer is not None:
+                writer.join()
+            self._clean_capture()
+            lease.unregister_cancel_callback(registration)
+            self._finished.set()
+
+    def _produce(self, pipeline):
+        frame = np.empty((self._frame_samples, 2), np.float32)
+        used = 0
+        oldest = previous = None
+        while not self._cancel.is_set():
+            packet = self._capture.read()
+            if self._cancel.is_set():
+                return
+            if packet is None:
+                self._cancel.wait(.002)
+                continue
+            stamp = packet.captured_at
+            self._check_fresh(stamp)
+            if previous is not None and stamp < previous:
+                raise ValueError('HID audio input timestamp moved backwards')
+            previous = stamp
+            if (packet.sample_rate != SAMPLE_RATE or packet.channels != 2 or
+                    not isinstance(packet.pcm, bytes) or not 0 < len(packet.pcm) <= 4800 * 4 or len(packet.pcm) % 4):
+                raise ValueError('Expected a bounded block of 48 kHz stereo PCM16')
+            if self._first_stamp is None:
+                self._first_stamp = stamp
+                self._wake.set()
+            pcm = np.frombuffer(packet.pcm, '<i2').reshape(-1, 2)
+            pending = self.gains.take()
+            if pending is not None:
+                pipeline.studio = replace(pipeline.studio, intensity=pending[0], haptics_gain=pending[1])
+            waveform = pipeline.process(pcm).waveform
+            if self._cancel.is_set():
+                return
+            self._check_fresh(stamp)
+            if (not isinstance(waveform, np.ndarray) or waveform.dtype != np.float32 or
+                    waveform.shape != pcm.shape or not np.isfinite(waveform).all()):
+                raise ValueError('Expected finite signed stereo Studio waveform')
+            offset = 0
+            while offset < len(waveform):
+                if used == 0:
+                    oldest = stamp
+                count = min(len(waveform) - offset, len(frame) - used)
+                frame[used:used + count] = waveform[offset:offset + count]
+                offset += count
+                used += count
+                if used == len(frame):
+                    try:
+                        self._queue.put_nowait((oldest, frame))
+                    except queue.Full:
+                        raise RuntimeError('HID audio output queue overrun') from None
+                    self._wake.set()
+                    frame = np.empty_like(frame)
+                    used = 0
+
+    def _write(self, target):
+        try:
+            if self._cancel.is_set():
+                return
+            self._transport = self._make_transport(target)
+            frames = self._transport.frame_samples
+            if type(frames) is not int or not 0 < frames < self._stale * SAMPLE_RATE:
+                raise ValueError('Invalid HID report duration for the selected expiry interval')
+            self._frame_samples = frames
+            history = deque(maxlen=getattr(self._transport, 'lookback_reports', 0))
+            period = frames / SAMPLE_RATE
+            self._queue = queue.Queue(maxsize=math.ceil(self._stale / period))
+            # Two complete reports absorb normal capture/OS batching. Once the
+            # queue exceeds this or 40 ms, trim whole unsent reports to stay
+            # aligned with live audio. A hard overrun or actual expiry stops.
+            queue_target = max(2, math.ceil(.040 / period))
+            if self._cancel.is_set():
+                return
+            self._transport.open(self._wire_cancelled)
+            self._opened.set()
+            due = None
+            while not self._cancel.is_set():
+                self._wake.clear()
+                if self._cancel.is_set():
+                    break
+                now = self._clock()
+                deadline = self._deadline
+                if deadline is None and self._first_stamp is not None:
+                    deadline = self._first_stamp + self._stale
+                if deadline is not None and now >= deadline:
+                    raise RuntimeError('HID haptics audio input expired')
+                if self._queue.empty():
+                    self._wake.wait(None if deadline is None else max(0., deadline - now))
+                    continue
+                if due is not None and now < due:
+                    # Python's Windows sleep uses a high-resolution timer.
+                    # Bound cancellation latency while pacing queued reports.
+                    time.sleep(min(.003, due - now))
+                    continue
+                skipped = 0
+                while self._queue.qsize() > queue_target:
+                    stamp, _ = self._queue.get_nowait()
+                    self._check_fresh(stamp)
+                    skipped += 1
+                if skipped:
+                    self.skipped_reports += skipped
+                    history.clear()
+                    reset = getattr(self._transport, 'reset_encoder', None)
+                    if reset is not None:
+                        reset()
+                stamp, waveform = self._queue.get_nowait()
+                oldest = history[0] if history else stamp
+                self._check_fresh(oldest)
+                self._deadline = oldest + self._stale
+                if self._cancel.is_set():
+                    break
+                self._transport.write_waveform(waveform)
+                history.append(stamp)
+                # Anchor to the sample clock across sub-ms scheduling jitter.
+                # After a long stall rebase; never drain the backlog in a burst.
+                nominal = (now if due is None else due) + period
+                completed = self._clock()
+                due = max(nominal, completed + period - min(.001, period * .1))
+        except Exception as exc:
+            if not self._cancel.is_set():
+                self._record(exc)
+        finally:
+            self.request_stop()
+            self._opened.set()
+            self._clean_output()
+
+    def _clean_output(self):
+        if self._transport is not None:
+            try:
+                if self._transport.neutral() is False:
+                    raise OSError('neutral command unconfirmed')
+                if self._transport.close() is False:
+                    raise OSError('handle close unconfirmed')
+            except Exception as exc:
+                self._record('HID 출력 정리 실패: ' + str(exc))
+            else:
+                self._transport = None
+
+    def _clean_capture(self):
+        if self._capture is not None:
+            try:
+                if self._capture.close() is False:
+                    raise OSError('capture close unconfirmed')
+            except Exception as exc:
+                self._record('오디오 입력 정리 실패: ' + str(exc))
+            else:
+                self._capture = None
+
+    def _retry_cleanup(self):
+        self._clean_output()
+        self._clean_capture()
+
+    def close(self):
+        self.request_stop()
+        with self._lifecycle:
+            if self._thread is not None:
+                self._thread.join(self._close_timeout)
+                if self._thread.is_alive():
+                    return False
+            if self._retry is None and (self._transport is not None or self._capture is not None):
+                if not self._reported:
+                    self._reported = True
+                    return False
+                candidate = threading.Thread(target=self._retry_cleanup, name='hid-audio-cleanup', daemon=True)
+                candidate.start()
+                self._retry = candidate
+            if self._retry is not None:
+                self._retry.join(self._close_timeout)
+                if self._retry.is_alive():
+                    return False
+                self._retry = None
+            return self._transport is None and self._capture is None
+
+
+class SwitchHapticsBackend(HidHapticsBackend):
+    def make_transport(self, target):
+        from switch_haptics import make_transport
+        return make_transport(target, self.settings.get('motor_mode', 'linear'))
+
+
+class Apex6ProBackend(HidHapticsBackend):
+    make_transport = _ApexWaveformTransport

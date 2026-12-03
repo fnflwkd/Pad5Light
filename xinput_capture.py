@@ -77,6 +77,7 @@ class CaptureConfig:
     limiter: str = 'hard'
     expected_device: dict | None = None
     expected_process: tuple | None = None
+    device_name: str | None = None
 
     def __post_init__(self):
         if self.mode not in ('device', 'process'):
@@ -91,6 +92,9 @@ class CaptureConfig:
             raise ValueError('Device capture cannot also specify a process PID')
         if self.mode == 'process' and self.device_index is not None:
             raise ValueError('Process capture cannot also specify a loopback device')
+        if self.device_name is not None and (
+                self.mode != 'device' or not isinstance(self.device_name, str) or not self.device_name.strip()):
+            raise ValueError('A named loopback input requires a nonempty device name in device capture mode')
         if type(self.process_channels) is not int or self.process_channels not in (2, 6, 8):
             raise ValueError('Process capture channels must be 2, 6, or 8')
         if self.limiter not in ('hard', 'soft'):
@@ -195,10 +199,12 @@ class CaptureSession:
     def _open_device(self):
         self._client = pa.PyAudio()
         rows = _loopback_rows(self._client)
-        if self.config.device_index is None:
-            matches = [row for row in rows if row['is_default']]
-        else:
+        if self.config.device_index is not None:
             matches = [row for row in rows if int(row['index']) == self.config.device_index]
+        elif self.config.device_name is not None:
+            matches = [row for row in rows if row['name'] == self.config.device_name]
+        else:
+            matches = [row for row in rows if row['is_default']]
         if len(matches) != 1:
             raise RuntimeError('Selected WASAPI loopback device is absent or ambiguous; refresh selection')
         self.device = matches[0]

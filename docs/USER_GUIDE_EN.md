@@ -1,4 +1,6 @@
-# Pad5Light 1.4.0 Beta user guide
+# Pad5Light 1.4.1 Beta user guide
+
+**New in 1.4.1:** Bluetooth Switch (linear or rotary), APEX 6 Pro receiver audio haptics, and Audio Haptics preset reset.
 
 [한국어](USER_GUIDE_KO.md) · [Home](../README_EN.md) · [Studio settings and setup](../SETUP.md)
 

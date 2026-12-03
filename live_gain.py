@@ -18,6 +18,13 @@ class GainMailbox:
             self._pending = (intensity, haptics_gain)
             return True
 
+    def take(self):
+        with self._lock:
+            pending, self._pending = self._pending, None
+            if self.lease is None or self.lease.cancelled.is_set():
+                return None
+            return pending
+
     def wrap(self, factory):
         mailbox = self
         class Pipeline:
@@ -25,10 +32,7 @@ class GainMailbox:
                 self.inner = factory(*args, **kwargs)
 
             def process(self, *args, **kwargs):
-                with mailbox._lock:
-                    pending, mailbox._pending = mailbox._pending, None
-                    if mailbox.lease is None or mailbox.lease.cancelled.is_set():
-                        pending = None
+                pending = mailbox.take()
                 if pending is not None:
                     processing = self.inner.processing
                     processing.studio = replace(processing.studio, intensity=pending[0], haptics_gain=pending[1])

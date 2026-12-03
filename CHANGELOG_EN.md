@@ -2,6 +2,14 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.1 Beta — 2026-12-03
+
+- Added separate Bluetooth Switch outputs for linear and rotary motors.
+- Added grip audio haptics for APEX 6 Pro via its dedicated receiver.
+- Added Audio Haptics preset reset to each PC output settings panel.
+
+Hardware compatibility and haptic quality of the new outputs are still under evaluation.
+
 ## Pad5Light 1.4.0 Beta — 2026-12-02
 
 **DS5Light is now Pad5Light.** This is a beta release while device-specific hardware validation continues.

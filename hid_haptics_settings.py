@@ -1,0 +1,164 @@
+"""Explicit device discovery and independent PC processing settings for HID outputs."""
+from dataclasses import asdict
+from queue import Empty, SimpleQueue
+from threading import Thread
+import tkinter as tk
+from tkinter import ttk
+from types import SimpleNamespace
+
+from unified_routes import ROUTES, SWITCH_MOTORS
+from unified_settings import (XInputSettingsPanel, _build_studio_controls, _restore_studio,
+                              _studio_settings, validate_hid)
+
+
+def discover_targets(mode):
+    """Run on a worker. Receiver identification may open a temporary HID handle."""
+    if mode in SWITCH_MOTORS:
+        from switch_haptics import list_targets
+        return [(target.label, target.to_document()) for target in list_targets()]
+    if mode == 'apex6pro':
+        from apex_haptics import list_apex_receivers
+        return [(row['name'] + ' · ' + row['uuid'][-8:], row) for row in list_apex_receivers()]
+    raise ValueError('Unknown HID output mode')
+
+
+def release_discovery(mode):
+    if mode in SWITCH_MOTORS:
+        from switch_haptics import release_switch_discovery
+        release_switch_discovery()
+    elif mode == 'apex6pro':
+        from apex_haptics import release_apex_discovery
+        release_apex_discovery()
+    else:
+        raise ValueError('Unknown HID output mode')
+
+
+class HidHapticsSettingsPanel(ttk.Frame):
+    number = XInputSettingsPanel.number
+    choice = XInputSettingsPanel.choice
+    check = XInputSettingsPanel.check
+    import_profile = XInputSettingsPanel.import_profile
+    _changed = XInputSettingsPanel._changed
+
+    def __init__(self, parent, mode, *, on_change, on_refresh):
+        super().__init__(parent, padding=10)
+        self.mode = mode
+        self.root = self.winfo_toplevel()
+        self.variables = {}
+        self.editable = []
+        self.engine = SimpleNamespace(busy=False)
+        self.closing = False
+        self._on_change = on_change
+        self._restoring = False
+        self._selected = None
+        self._rows = []
+        self._results = SimpleQueue()
+        self.refreshing = False
+        self.cleanup_error = ''
+        self.status = tk.StringVar(master=self)
+        ttk.Label(self, text=ROUTES[mode].label, font=('맑은 고딕', 13, 'bold')).pack(anchor='w')
+        area = ttk.Frame(self)
+        area.pack(anchor='w', fill='x', pady=(8, 0))
+        self.device = ttk.Combobox(area, state='readonly', width=38)
+        self.device.pack(side='left', fill='x', expand=True)
+        self.device.bind('<<ComboboxSelected>>', self._select_target)
+        self.refresh = ttk.Button(area, text='장치 새로고침', command=on_refresh)
+        self.refresh.pack(side='left', padx=(8, 0))
+        self.editable.extend(((self.device, 'readonly'), (self.refresh, 'normal')))
+        status = ttk.Label(self, textvariable=self.status)
+        status.pack(anchor='w', fill='x', pady=(4, 8))
+        studio_area = ttk.Frame(self)
+        studio_area.pack(anchor='w')
+        _build_studio_controls(self, studio_area)
+        self.bind('<Configure>', lambda event: status.configure(wraplength=max(1, event.width - 24)))
+        for variable in self.variables.values():
+            variable.trace_add('write', self._changed)
+
+    def settings(self):
+        return _studio_settings(self), dict(self._selected) if self._selected is not None else None
+
+    def document(self):
+        studio, selected = self.settings()
+        return {'studio': asdict(studio), 'output_device': selected}
+
+    def set_locked(self, locked):
+        if self.engine.busy != bool(locked):
+            XInputSettingsPanel.set_locked(self, locked)
+
+    def restore(self, value):
+        studio, selected = validate_hid(self.mode, value)
+        self._restoring = True
+        try:
+            _restore_studio(self, studio)
+            self._selected = selected
+            self._show_targets()
+            self.status.set('출력 정지 상태에서 새로고침 후 장치를 선택하세요.' if selected is None else
+                            '저장된 장치입니다. 시작할 때 연결을 다시 확인합니다.')
+        finally:
+            self._restoring = False
+
+    def begin_refresh(self, *, cleanup_only=False):
+        if self.refreshing or (self.engine.busy and not cleanup_only):
+            return
+        self.refreshing = True
+        self.status.set('장치 조회 핸들 정리 중…' if cleanup_only else '연결된 패드 확인 중…')
+        self.set_locked(True)
+        def discover():
+            rows, error, cleanup_error = [], '', ''
+            if not cleanup_only:
+                try:
+                    rows = discover_targets(self.mode)
+                except Exception as exc:
+                    error = str(exc) or type(exc).__name__
+            if error or cleanup_only:
+                try:
+                    release_discovery(self.mode)
+                except Exception as exc:
+                    cleanup_error = str(exc) or type(exc).__name__
+            self._results.put((rows, error, cleanup_error, cleanup_only))
+        try:
+            Thread(target=discover, name='hid-target-discovery', daemon=True).start()
+        except RuntimeError as exc:
+            self._results.put(([], str(exc), self.cleanup_error, cleanup_only))
+
+    def poll_refresh(self):
+        if not self.refreshing:
+            return
+        try:
+            self._rows, error, self.cleanup_error, cleanup_only = self._results.get_nowait()
+        except Empty:
+            return
+        self.refreshing = False
+        self._show_targets()
+        if self.cleanup_error:
+            self.status.set('장치 조회 핸들 정리 미완료 · 정리 재시도를 누르세요. ' + self.cleanup_error)
+        elif error:
+            self.status.set('장치 조회 실패 · ' + error)
+        elif cleanup_only:
+            self.status.set('조회 핸들 정리 완료. 새로고침 후 장치를 선택하세요.')
+        elif self._rows:
+            self.status.set(f'연결된 후보 {len(self._rows)}개. 출력할 장치를 직접 선택하세요.')
+        else:
+            self.status.set('호환 후보가 없습니다. 연결 방식과 패드 모드를 확인하세요.')
+
+    def _show_targets(self):
+        names = ['출력 장치 선택 안 함'] + [label for label, _ in self._rows]
+        self.device.configure(values=names)
+        if self._selected is None:
+            self.device.current(0)
+            return
+        for index, (_label, row) in enumerate(self._rows, 1):
+            if row == self._selected:
+                self.device.current(index)
+                return
+        self.device.set('저장된 장치 · 현재 목록 미확인 · ' + self._selected['name'])
+
+    def _select_target(self, _event=None):
+        if self.engine.busy or self.refreshing:
+            return
+        index = self.device.current()
+        if 0 <= index <= len(self._rows):
+            self._selected = dict(self._rows[index - 1][1]) if index else None
+            self.status.set('시작할 때 선택한 장치를 다시 확인합니다.' if index else
+                            '출력할 장치를 선택하세요.')
+            self._changed()

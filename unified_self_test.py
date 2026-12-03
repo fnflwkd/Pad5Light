@@ -14,6 +14,20 @@ from unittest.mock import patch
 from unified_session import UnifiedSession, BackendState
 
 
+def directed_route_walk(modes):
+    """Euler walk through every directed pair, starting at the first route."""
+    modes = tuple(modes)
+    remaining = {mode: [other for other in reversed(modes) if other != mode]
+                 for mode in modes}
+    stack, walk = [modes[0]], []
+    while stack:
+        if remaining[stack[-1]]:
+            stack.append(remaining[stack[-1]].pop())
+        else:
+            walk.append(stack.pop())
+    return tuple(reversed(walk))
+
+
 def self_test(report, *, gui=False):
     report = Path(report).resolve()
     report.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +78,10 @@ def self_test(report, *, gui=False):
             if mailbox.offer(200, 2.) or pipeline.inner.processing.studio.intensity != 140:
                 raise AssertionError('Retired session accepted live gains')
         result['live_gain_worker_updates_and_cancel'] = True
+        from unified_hid_self_test import synthetic_hid_self_test
+        result['hid_workers'] = synthetic_hid_self_test()
+        if not result['hid_workers']['passed']:
+            raise AssertionError('HID synthetic workers failed')
         from unified_bridge_self_test import synthetic_bridge_self_test
         result['bridge_worker'] = synthetic_bridge_self_test()
         if not result['bridge_worker']['passed']:
@@ -111,6 +129,13 @@ def self_test(report, *, gui=False):
                 if events or session.snapshot().active is not None:raise AssertionError('Startup output')
                 result['startup_no_output'] = True
                 result['legacy_studio_panel_preserved'] = bool(app.studio_window.embedded)
+                for mode, panel in app.output_panels.items():
+                    original = panel.document()
+                    panel.variables['intensity'].set(47)
+                    panel.studio_reset.invoke()
+                    if panel.document() != original:
+                        raise AssertionError(f'Audio Haptics preset reset failed for {mode}')
+                result['studio_preset_reset_routes'] = list(app.output_panels)
                 # Real layout, no captured audio or physical output.
                 root.geometry('640x400+20+20')
                 root.deiconify()
@@ -147,10 +172,9 @@ def self_test(report, *, gui=False):
                     raise AssertionError(asdict(session.snapshot()))
                 app.start()
                 wait_phase('running', 'ds5light')
-                # An Euler circuit covers all six directed output transitions.
+                # Exercise every ordered pair, including the HID routes.
                 transitions = []
-                for mode in ('ds5bridgelight', 'xinputlight', 'ds5light',
-                             'xinputlight', 'ds5bridgelight', 'ds5light'):
+                for mode in directed_route_walk(LABELS)[1:]:
                     previous = session.snapshot().active
                     count = len(leases)
                     if app.start():raise AssertionError('Same-output request accepted')
@@ -177,7 +201,12 @@ def self_test(report, *, gui=False):
                 result['transitions'] = events
                 result['bidirectional_switch'] = True
                 result['directed_transitions'] = transitions
-                result['six_directed_transitions'] = len({tuple(pair) for pair in transitions}) == 6
+                covered = {tuple(pair) for pair in transitions}
+                legacy = ('ds5light', 'ds5bridgelight', 'xinputlight')
+                result['six_directed_transitions'] = all((a, b) in covered for a in legacy for b in legacy if a != b)
+                result['all_directed_transitions'] = len(covered) == len(LABELS) * (len(LABELS) - 1)
+                if not result['all_directed_transitions']:
+                    raise AssertionError('Output transition matrix incomplete')
                 result['stop_confirmed'] = True
                 if any(lease.dispatch(lambda: events.append(['unexpected', 'late'])) for lease in leases):
                     raise AssertionError('Retired session accepted callback')

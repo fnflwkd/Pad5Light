@@ -1,0 +1,397 @@
+# Protocol and resampling references: Copyright (c) 2026 Mikalai Kaliaha.
+# MIT License, see licenses/openflydigi-MIT.txt.
+# Pad5Light adaptations (2026-12-03): Windows HIDAPI binding, grip-only
+# ownership with acknowledged disable, and vectorized stereo decimation.
+"""APEX 6 Pro dedicated-receiver grip output. One handle per session.
+
+GPA6 wire-format reference: Mikalai Kaliaha, openflydigi, commit
+5e2ace80c1131255dac237854b6f60eee7196000. See docs/apex6-pro-research.md
+for individual file licenses, hardware evidence and restoration limits.
+"""
+import math
+import re
+import threading
+import time
+
+import numpy as np
+
+
+VID = 0x37D7
+PID = 0x2502
+USAGE_PAGE = 0xFFA0
+NAME = "Flydigi APEX 6 Pro"
+PACKET_SECONDS = 0.008
+FRAMES_PER_PACKET = 384
+_MAGIC = b"\x5a\xa5"
+_GRIPS = 0x98  # Interpolated playback, both grips enabled, trigger lane disabled.
+_ENABLE = b"\x01\x12\x02\x40\x00"
+_DISABLE = b"\x01\x12\x00"
+
+
+def _frame(command, payload=b""):
+    packet = bytearray(32)
+    packet[:4] = _MAGIC + bytes((command, len(payload) + 2))
+    packet[4:4 + len(payload)] = payload
+    packet[31] = sum(packet[2:31]) & 255
+    return bytes(packet)
+
+
+def _pack_grips(samples):
+    # Native quantizer rounds (clamped float32 + 1) * 127.5 half-up.
+    scaled = (np.clip(samples.astype(np.float32), -1, 1) + np.float32(1)) * np.float32(127.5)
+    lanes = np.full((8, 3), 128, np.uint8)
+    lanes[:, 1:] = np.floor(scaled.astype(np.float64) + .5).astype(np.uint8)
+    return _frame(0x57, bytes((_GRIPS,)) + lanes.tobytes())
+
+
+_NEUTRAL = _pack_grips(np.zeros((8, 2), np.float32))
+_tap_positions = np.arange(769) - 384
+_kernel = np.blackman(769) * np.sinc(_tap_positions * (700 / 48000))
+_FIR = _kernel / _kernel.sum()
+
+
+class ApexGripEncoder:
+    """Streaming 48 kHz stereo float32 -> eight 1 kHz samples per 32-byte frame.
+
+    350 Hz Blackman-windowed low-pass, unity DC gain, 8 ms group delay. The
+    worker paces complete packets. It discards the partial tail at stop/reset.
+    """
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._history = np.zeros((len(_FIR) - 1, 2), np.float32)
+        self._pending = np.empty((0, 2), np.float32)
+
+    def encode(self, waveform):
+        if (not isinstance(waveform, np.ndarray) or waveform.dtype != np.float32
+                or waveform.ndim != 2 or waveform.shape[1] != 2
+                or not np.isfinite(waveform).all()):
+            raise ValueError("Expected finite 48 kHz float32 stereo waveform")
+        block = np.concatenate((self._pending, waveform))
+        used = len(block) // FRAMES_PER_PACKET * FRAMES_PER_PACKET
+        self._pending = block[used:].copy()
+        if not used:
+            return []
+        joined = np.concatenate((self._history, block[:used]))
+        windows = np.lib.stride_tricks.sliding_window_view(joined, len(_FIR), axis=0)
+        samples = np.einsum("nct,t->nc", windows[47::48], _FIR)
+        self._history = joined[1 - len(_FIR):].copy()
+        return [_pack_grips(group) for group in samples.reshape(-1, 8, 2)]
+
+
+def validate_target(selection):
+    if not isinstance(selection, dict):
+        raise ValueError("Select a Flydigi APEX 6 Pro receiver")
+    path = selection.get("path")
+    uuid = selection.get("uuid")
+    if (not isinstance(path, str) or not path.strip() or "\0" in path or len(path) > 32767
+            or not isinstance(uuid, str) or not re.fullmatch("[0-9a-fA-F]{32}", uuid)
+            or uuid.lower() in ("0" * 32, "f" * 32)):
+        raise ValueError("Invalid APEX 6 Pro receiver path or controller UUID")
+    return {"path": path, "uuid": uuid.lower(), "name": NAME}
+
+
+def _hid(hid_module):
+    if hid_module is None:
+        import hid
+        return hid
+    return hid_module
+
+
+def _candidates(hid):
+    paths = []
+    for row in hid.enumerate(VID, PID):
+        if (row.get("bus_type"), row.get("vendor_id"), row.get("product_id"),
+                row.get("usage_page"), row.get("usage")) != (1, VID, PID, USAGE_PAGE, 1):
+            continue
+        path = row.get("path")
+        if isinstance(path, bytes) and path and b"\0" not in path:
+            paths.append(path)
+    return paths
+
+
+def _verify_descriptor(descriptor):
+    """Accept the measured unnumbered 32-byte IN/OUT vendor collection.
+
+    Compare usage and report bit counts, allowing Windows HIDAPI to reconstruct
+    an equivalent descriptor with different short items or field groupings.
+    """
+    data = bytes(descriptor)
+    state = {"page": 0, "size": 0, "count": 0}
+    stack, collections = [], []
+    bits = {8: 0, 9: 0}
+    offset = 0
+    while offset < len(data):
+        key = data[offset]
+        width = (0, 1, 2, 4)[key & 3]
+        end = offset + 1 + width
+        if key == 0xFE or end > len(data):
+            raise ValueError("Unsupported APEX HID descriptor item")
+        value = int.from_bytes(data[offset + 1:end], "little")
+        kind, tag = (key >> 2) & 3, key >> 4
+        if kind == 1:
+            if tag in (0, 7, 9):
+                state[{0: "page", 7: "size", 9: "count"}[tag]] = value
+            elif tag == 8:
+                raise ValueError("Numbered APEX receiver reports are unsupported")
+            elif tag == 10:
+                stack.append(state.copy())
+            elif tag == 11:
+                if not stack:
+                    raise ValueError("Invalid APEX HID global items")
+                state = stack.pop()
+        elif kind == 0:
+            if tag == 10:
+                collections.append(collections[-1] if collections else state["page"] == USAGE_PAGE)
+            elif tag == 12:
+                if not collections:
+                    raise ValueError("Invalid APEX HID collection")
+                collections.pop()
+            elif tag in bits:
+                if not collections or not collections[-1]:
+                    raise ValueError("Unexpected APEX HID collection")
+                bits[tag] += state["size"] * state["count"]
+        offset = end
+    if collections or stack or bits != {8: 256, 9: 256}:
+        raise ValueError("APEX receiver requires 32-byte unnumbered input/output")
+
+
+def _reply(report, command, length):
+    data = bytes(report)
+    if len(data) == 33 and data[0] == 0:
+        data = data[1:]
+    if data[:3] != _MAGIC + bytes((command,)):
+        return None
+    if len(data) != 32 or data[3:5] not in (b"\x01\x00", b"\x00\x00"):
+        raise OSError("Malformed APEX receiver response")
+    failed = data[3] == 0
+    end = 5 + (1 if failed else length)
+    for pos in (31, end):
+        if (not any(data[end:pos]) and not any(data[pos + 1:])
+                and data[pos] == sum(data[2:pos]) & 255):
+            if failed:
+                raise OSError(f"APEX receiver refused 0x{command:02x} ({data[5]})")
+            return data[5:end]
+    raise OSError("Invalid APEX receiver response checksum or padding")
+
+
+class _PathState:
+    def __init__(self):
+        self.owner = threading.Lock()
+        self.last = {}
+
+
+_states = {}
+_states_lock = threading.Lock()
+
+
+def _check_cancel(cancelled):
+    if cancelled():
+        raise RuntimeError("APEX grip output cancelled or expired")
+
+
+class _Receiver:
+    """Exact-path HID handle. Lock and duplicate-read pacing survive reopening."""
+    def __init__(self, hid, path):
+        self.hid, self.path = hid, path
+        self.device = None
+        with _states_lock:
+            if path not in _states:
+                _states[path] = _PathState()
+            self.state = _states[path]
+        self.claimed = False
+
+    def open(self):
+        if not self.state.owner.acquire(blocking=False):
+            raise OSError("APEX receiver is busy")
+        self.claimed = True
+        self.device = self.hid.device()
+        self.device.open_path(self.path)
+        _verify_descriptor(self.device.get_report_descriptor())
+
+    def send(self, packet):
+        if self.device.write(b"\x00" + packet) != 33:
+            raise OSError("Incomplete APEX receiver HID write")
+
+    def ask(self, command, length, payload=b"", *, cancelled=lambda: False, before_send=None):
+        packet = _frame(command, payload)
+        # The receiver suppresses identical control requests for roughly 100 ms
+        # after the reply. Stream reports do not use this throttle.
+        # Use QPC, since Python 3.12 monotonic ticks every 15.625 ms on Windows.
+        while True:
+            _check_cancel(cancelled)
+            delay = self.state.last.get(packet, -math.inf) + .105 - time.perf_counter()
+            if delay <= 0:
+                break
+            time.sleep(min(.010, delay))
+        # Refuse to mistake an earlier mode ACK for this command. HIDAPI's
+        # timed read is bounded also when the controller streams other reports.
+        for _ in range(64):
+            if not self.device.read(33, 1):
+                break
+        else:
+            raise OSError("APEX receiver control replies are busy")
+        _check_cancel(cancelled)
+        if before_send:
+            before_send()
+        self.state.last[packet] = time.perf_counter()
+        self.send(packet)
+        deadline = time.perf_counter() + .55
+        while time.perf_counter() < deadline:
+            _check_cancel(cancelled)
+            report = self.device.read(33, 15)
+            if report:
+                result = _reply(report, command, length)
+                if result is not None:
+                    self.state.last[packet] = time.perf_counter()
+                    return result
+        raise OSError(f"APEX receiver timed out on 0x{command:02x}")
+
+    def identity(self, cancelled=lambda: False):
+        info = self.ask(1, 25, cancelled=cancelled)
+        if info[:2] != b"\x96\x01" or not (info[24] & 0x80):
+            raise ValueError("Requires a standard APEX 6 Pro with linear grips on its dedicated receiver")
+        uid = self.ask(4, 16, cancelled=cancelled)
+        return validate_target({"path": self.path.decode("utf-8"), "uuid": uid.hex()})
+
+    def close(self):
+        if self.device is not None:
+            if self.device.close() is False:
+                raise OSError("APEX receiver handle close is unconfirmed")
+            self.device = None
+        if self.claimed:
+            self.state.owner.release()
+            self.claimed = False
+
+
+_probe_lock = threading.Lock()
+_pending_probes = {}
+
+
+def _release_probes_locked():
+    for path, receiver in list(_pending_probes.items()):
+        receiver.close()
+        del _pending_probes[path]
+
+
+def release_apex_discovery():
+    """Retry closing any unconfirmed read-only probe, including unplugged paths."""
+    with _probe_lock:
+        _release_probes_locked()
+    return True
+
+
+def list_apex_receivers(*, hid_module=None):
+    """Read identity and capabilities. Discovery never configures any motor."""
+    hid = _hid(hid_module)
+    targets = []
+    with _probe_lock:
+        _release_probes_locked()
+        paths = _candidates(hid)
+        for path in dict.fromkeys(paths):
+            if paths.count(path) != 1:
+                continue
+            receiver = _Receiver(hid, path)
+            try:
+                receiver.open()
+                targets.append(receiver.identity())
+            except (OSError, ValueError):
+                continue
+            finally:
+                try:
+                    receiver.close()
+                except Exception:
+                    _pending_probes[path] = receiver
+                    raise
+    return targets
+
+
+class ApexGripTransport:
+    """Single-worker owner. Stop debt starts before the first mode write.
+
+    stop() verifies the selected receiver and controller again. A failed ACK
+    or failed close leaves the same handle available for a cleanup retry.
+    """
+    def __init__(self, selection, *, hid_module=None):
+        self.target = validate_target(selection)
+        self._hid_module = hid_module
+        self._receiver = None
+        self._started = self._armed = self._dirty = self._enable_acked = False
+        self._cancelled = lambda: False
+        self._next_identity = 0.
+
+    def _verify(self, cancelled=lambda: False):
+        if self._receiver.identity(cancelled) != self.target:
+            raise OSError("APEX receiver controller identity changed")
+
+    def _record_mode_write(self):
+        self._dirty = True
+
+    def open(self, cancelled=lambda: False):
+        if self._started:
+            raise RuntimeError("APEX grip transport has already been started")
+        self._started = True
+        self._cancelled = cancelled
+        _check_cancel(cancelled)
+        hid = _hid(self._hid_module)
+        path = self.target["path"].encode("utf-8")
+        if _candidates(hid).count(path) != 1:
+            raise OSError("Selected APEX receiver is absent or ambiguous")
+        self._receiver = _Receiver(hid, path)
+        self._receiver.open()
+        self._verify(cancelled)
+        status = self._receiver.ask(0x53, 1, _ENABLE, cancelled=cancelled,
+                                    before_send=self._record_mode_write)
+        if status != b"\x00":
+            raise OSError("APEX receiver refused grip streaming")
+        self._enable_acked = True
+        _check_cancel(cancelled)
+        self._next_identity = time.perf_counter() + .25
+        self._armed = True
+
+    def write(self, payload):
+        if not self._armed:
+            raise RuntimeError("APEX grip transport is stopped")
+        if (not isinstance(payload, bytes) or len(payload) != 32
+                or payload[:5] != _NEUTRAL[:5] or payload[29:31] != b"\x00\x00"
+                or payload[5:29:3] != b"\x80" * 8 or payload[31] != sum(payload[2:31]) & 255):
+            raise ValueError("Expected one grip-only APEX waveform packet")
+        try:
+            _check_cancel(self._cancelled)
+            if time.perf_counter() >= self._next_identity:
+                self._verify(self._cancelled)
+                self._next_identity = time.perf_counter() + .25
+            _check_cancel(self._cancelled)
+            self._receiver.send(payload)
+        except BaseException:
+            self._armed = False
+            raise
+
+    def stop(self):
+        self._armed = False
+        if self._dirty:
+            self._verify()  # Never silence a replacement pad on the same dongle.
+            # Even if the neutral write fails, attempt an acknowledged disable.
+            neutral_error = None
+            try:
+                self._receiver.send(_NEUTRAL)
+            except OSError as exc:
+                neutral_error = exc
+            # Setup and disable ACKs share the same untagged opcode/status.
+            # If setup completion was ambiguous, confirm disable twice so a
+            # single late enable ACK alone cannot release ownership.
+            for _ in range(1 if self._enable_acked else 2):
+                if self._receiver.ask(0x53, 1, _DISABLE) != b"\x00":
+                    raise OSError("APEX grip disable was refused")
+            if neutral_error is not None:
+                raise neutral_error
+            self._dirty = False
+        return True
+
+    def close(self):
+        self.stop()
+        if self._receiver is not None:
+            self._receiver.close()
+            self._receiver = None
+        return True

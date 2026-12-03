@@ -14,6 +14,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from driver_state import atomic_json
+from unified_routes import HID_MODES, ROUTES, SWITCH_MOTORS
 from xinput_app import App as LegacyXInputUI
 from xinput_pipeline import StudioSettings, MotorSettings
 
@@ -33,9 +34,28 @@ def default_bridge():
             'max_packet_frames': 4800, 'step_interval_ms': 5, 'output_device': None}
 
 
+def default_hid():
+    return {'studio': asdict(StudioSettings()), 'output_device': None}
+
+
+def validate_hid(mode, value):
+    if mode not in HID_MODES or not isinstance(value, dict) or not isinstance(value.get('studio'), dict):
+        raise ValueError('Invalid HID output settings')
+    studio = StudioSettings(**value['studio'])
+    selected = value.get('output_device')
+    if selected is None:
+        return studio, None
+    if mode in SWITCH_MOTORS:
+        from switch_haptics import validate_target
+    else:
+        from apex_haptics import validate_target
+    return studio, validate_target(selected)
+
+
 def default_document():
     return {'version': 2, 'selected_output': 'ds5light', 'xinput': default_xinput(),
-            'bridge': default_bridge(), 'legacy_xinput': None, 'legacy_unified': None}
+            'bridge': default_bridge(), **{mode: default_hid() for mode in HID_MODES},
+            'legacy_xinput': None, 'legacy_unified': None}
 
 
 def validate_xinput(value):
@@ -83,7 +103,7 @@ def validate_document(value):
     if (not isinstance(value, dict) or type(value.get('version')) is not int
             or value['version'] not in (1, 2)):
         raise ValueError('Unsupported unified settings version')
-    allowed = ('ds5light', 'xinputlight') if value['version'] == 1 else ('ds5light', 'ds5bridgelight', 'xinputlight')
+    allowed = ('ds5light', 'xinputlight') if value['version'] == 1 else ROUTES
     if value.get('selected_output') not in allowed:
         raise ValueError('Unknown output selection')
     validate_xinput(value.get('xinput'))
@@ -104,6 +124,21 @@ def validate_document(value):
         result['bridge'].setdefault('output_device', None)
         if value.get('legacy_unified') is not None and not isinstance(value['legacy_unified'], dict):
             raise ValueError('Legacy unified settings record must be an object')
+    if value['version'] == 2 and 'switch_haptics' in result and 'switch_rotary' not in result:
+        shared = result['switch_haptics']
+        validate_hid('switch_haptics', shared)
+        motor = shared.pop('motor_mode', 'linear')
+        if motor not in SWITCH_MOTORS.values():
+            raise ValueError('Unknown Switch motor mode')
+        result['switch_rotary'] = deepcopy(shared)
+        if result['selected_output'] == 'switch_haptics' and motor == 'rotary':
+            result['selected_output'] = 'switch_rotary'
+    for mode in HID_MODES:
+        if value['version'] == 1 or mode not in result:
+            result[mode] = default_hid()
+        else:
+            _, selected = validate_hid(mode, result[mode])
+            result[mode]['output_device'] = selected
     return result
 
 
@@ -227,6 +262,10 @@ def _build_studio_controls(panel, area):
     importer = ttk.Button(area, text='Studio 프로필의 오디오 설정 가져오기…', command=panel.import_profile)
     importer.grid(row=13, column=0, columnspan=2, sticky='w', pady=5)
     panel.editable.append((importer, 'normal'))
+    panel.studio_reset = ttk.Button(area, text='Audio Haptics 기본값 복원',
+                                   command=lambda: _reset_studio(panel))
+    panel.studio_reset.grid(row=14, column=0, columnspan=2, sticky='w')
+    panel.editable.append((panel.studio_reset, 'normal'))
 
 
 def _studio_settings(panel):
@@ -241,6 +280,18 @@ def _studio_settings(panel):
 def _restore_studio(panel, studio):
     for key, value in asdict(studio).items():
         panel.variables[key].set(next(name for name, mode in MODES.items() if mode == value) if key == 'mode' else value)
+
+
+def _reset_studio(panel):
+    if panel.closing or panel.engine.busy:
+        return
+    panel._restoring = True
+    try:
+        _restore_studio(panel, StudioSettings())
+    finally:
+        panel._restoring = False
+    panel._changed()
+    panel.status.set('이 출력의 Studio 오디오햅틱 설정을 Audio Haptics 프리셋 기본값으로 복원했습니다.')
 
 
 class XInputSettingsPanel(ttk.Frame):

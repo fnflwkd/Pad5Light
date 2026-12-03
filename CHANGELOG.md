@@ -2,6 +2,14 @@
 
 [English](CHANGELOG_EN.md)
 
+## Pad5Light 1.4.1 Beta — 2026-12-03
+
+- Bluetooth Switch 호환 패드의 리니어·로터리 모터 출력을 추가했습니다. 출력 목록에서 직접 선택할 수 있습니다.
+- APEX 6 Pro 전용 동글의 그립 오디오햅틱 출력을 추가했습니다.
+- 출력 설정에 Audio Haptics 프리셋 기본값 복원을 추가했습니다.
+
+새 출력의 모델별 실기 호환성과 진동 품질은 검증 중입니다.
+
 ## Pad5Light 1.4.0 Beta — 2026-12-02
 
 DS5Light의 새 이름은 **Pad5Light**입니다. 장치별 실기 검증이 진행 중인 베타 버전입니다.

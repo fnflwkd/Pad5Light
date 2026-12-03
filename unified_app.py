@@ -1,4 +1,4 @@
-"""One DS5Light GUI, three exclusive output routes, explicit starts only."""
+"""One Pad5Light GUI, exclusive output routes, explicit starts only."""
 import argparse
 from copy import deepcopy
 from dataclasses import asdict
@@ -18,7 +18,9 @@ from process_list import process_identity
 from unified_desktop import DesktopResources
 from unified_session import UnifiedSession
 from unified_settings import UnifiedSettingsStore, XInputSettingsPanel, BridgeSettingsPanel
-from unified_routes import ROUTES, external_owner, stop_auxiliary_for_transition
+from hid_haptics_settings import HidHapticsSettingsPanel
+from unified_routes import (HID_MODES, ROUTES, SWITCH_BT_GUIDE, XINPUT_BT_GUIDE,
+                            external_owner, stop_auxiliary_for_transition)
 
 LABELS = {key: route.label for key, route in ROUTES.items()}
 PHASES = {'stopped': '정지', 'starting': '준비 중', 'running': '실행 중',
@@ -41,7 +43,7 @@ class UnifiedApp(App):
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.0 Beta · Studio / Bridge / XInput')
+        root.title('Pad5Light 1.4.1 Beta · Studio / Bridge / XInput / Switch / APEX 6 Pro')
         # Spinboxes do not inherit TEntry's dark field on the clam theme.
         # Set both sides of the contrast pair, including locked controls.
         style = ttk.Style(root)
@@ -55,7 +57,7 @@ class UnifiedApp(App):
         self.transport.pack(side='top', fill='x', before=self.viewport.frame)
         row = ttk.Frame(self.transport)
         row.pack(fill='x')
-        ttk.Label(row, text='출력 방식').pack(side='left', padx=(0, 8))
+        ttk.Button(row, text='출력 선택 도움말', command=self.show_output_guide).pack(side='left', padx=(0, 8))
         self.output_choice = ttk.Combobox(row, values=list(LABELS.values()), state='readonly', width=28)
         self.output_choice.set(LABELS[self.coordinator.snapshot().selected])
         self.output_choice.pack(side='left')
@@ -82,6 +84,16 @@ class UnifiedApp(App):
         self.bridge_panel.restore(self.output_store.value['bridge'])
         self.bridge_panel.set_output_devices(self.ds)
         self.tabs.add(self.bridge_panel, text='Bridge 출력 설정')
+        self.hid_panels = {}
+        for mode, title in (('switch_haptics', 'Switch 리니어 출력 설정'), ('switch_rotary', 'Switch 로터리 출력 설정'),
+                            ('apex6pro', 'APEX 6 Pro 출력 설정')):
+            panel = HidHapticsSettingsPanel(self.tabs, mode, on_change=self.schedule_session,
+                                            on_refresh=lambda key=mode: self.refresh_hid_targets(key))
+            panel.restore(self.output_store.value[mode])
+            self.tabs.add(panel, text=title, state='hidden')
+            self.hid_panels[mode] = panel
+        self.output_panels = {'xinputlight': self.xinput_panel, 'ds5bridgelight': self.bridge_panel,
+                              **self.hid_panels}
         self.quick_card = ttk.Frame(self.studio_card.master, padding=15)
         ttk.Label(self.quick_card, text='03   출력 강도', font=('맑은 고딕', 12, 'bold')).pack(anchor='w')
         self.quick_values, self.quick_scales, self.quick_labels = {}, {}, {}
@@ -100,6 +112,8 @@ class UnifiedApp(App):
         self.xinput_note = ttk.Label(self.quick_card, text=ROUTES['xinputlight'].note,
                                     wraplength=390)
         self.xinput_note.pack(anchor='w', pady=(12, 0))
+        self.hid_settings_button = ttk.Button(self.quick_card, text='장치 선택 및 출력 설정',
+                                              command=self.show_hid_settings)
         self.resources = DesktopResources(self)
         self._integrated_ready = True
         self.status.set('정지 · 시작을 눌러 실행하세요. 출력 선택과 실제 실행 상태는 별개입니다.')
@@ -113,7 +127,7 @@ class UnifiedApp(App):
             self.status.set('이전 출력별 설정 복원 · 공통 오디오 설정은 기존 DS5Light 값을 유지합니다. 원본을 보존합니다.')
         self._show_route()
         state = self.coordinator.snapshot()
-        self._status_key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending)
+        self._status_key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending, '')
         root.bind('<Escape>', lambda _e: self.stop())
         # Keep a shorter initial window; the existing viewport scrolls the
         # detailed controls while transport/Stop remain fixed above it.
@@ -148,7 +162,7 @@ class UnifiedApp(App):
                 or state.phase in ('starting', 'stopping', 'cleanup_failed')
                 or self.resources.pending or self.resources.error or self._close_requested):
             return
-        panel = self.xinput_panel if state.selected == 'xinputlight' else self.bridge_panel
+        panel = self.output_panels[state.selected]
         changed = round(float(value), 2) if key == 'haptics_gain' else round(float(value))
         if state.active == state.selected:
             try:
@@ -165,7 +179,7 @@ class UnifiedApp(App):
         state = self.coordinator.snapshot()
         if state.selected == 'ds5light':
             return
-        panel = self.xinput_panel if state.selected == 'xinputlight' else self.bridge_panel
+        panel = self.output_panels[state.selected]
         locked = (state.owner_mode not in (None, state.selected) or state.phase in ('starting', 'stopping', 'cleanup_failed')
                   or self.resources.pending or bool(self.resources.error) or self._close_requested)
         for key, value in self.quick_values.items():
@@ -201,6 +215,41 @@ class UnifiedApp(App):
         self._show_route()
         self.schedule_session()
 
+    def show_output_guide(self):
+        messagebox.showinfo('어떤 출력을 선택할까요?',
+                            f"{LABELS['xinputlight']}\n{XINPUT_BT_GUIDE}\n\n"
+                            f"{LABELS['switch_haptics']}\n리니어 모터가 있는 패드에서 좌우 대역별 진동을 사용합니다.\n\n"
+                            f"{LABELS['switch_rotary']}\n로터리 모터가 있는 패드에서 양쪽에 같은 진동 강도를 보냅니다.\n"
+                            f"{SWITCH_BT_GUIDE}\n\n"
+                            'APEX 6 Pro의 전용 동글로 연결했다면 「APEX 6 Pro · 전용 수신기」를 선택하세요.\n'
+                            'Studio 동글은 DS5Light, Bridge 동글은 DS5BridgeLight를 선택하세요.',
+                            parent=self.root)
+
+    def show_hid_settings(self):
+        panel = self.hid_panels.get(self.coordinator.snapshot().selected)
+        if panel is not None:
+            self.tabs.select(panel)
+            panel.refresh.focus_set()
+
+    def hid_discovery_pending(self):
+        return any(panel.refreshing for panel in self.hid_panels.values())
+
+    def hid_discovery_error(self):
+        for mode, panel in self.hid_panels.items():
+            if panel.cleanup_error:
+                return f'{LABELS[mode]} 장치 조회 핸들 정리 미완료 · {panel.cleanup_error}'
+        return ''
+
+    def refresh_hid_targets(self, mode):
+        state = self.coordinator.snapshot()
+        if (state.selected != mode or state.owner_mode is not None
+                or state.phase in ('starting', 'stopping', 'cleanup_failed') or self._close_requested
+                or self.resources.pending or self.resources.error
+                or self.hid_discovery_pending() or self.hid_discovery_error()):
+            return
+        self.hid_panels[mode].begin_refresh()
+        self._render_transport()
+
     def _show_route(self):
         if not self._integrated_ready:
             return
@@ -208,10 +257,15 @@ class UnifiedApp(App):
         selected = self.coordinator.snapshot().selected
         # Selection makes settings available before Start. Changing tabs never
         # starts output or discards the independent saved values.
-        for mode, panel in (('xinputlight', self.xinput_panel), ('ds5bridgelight', self.bridge_panel)):
+        for mode, panel in self.output_panels.items():
             if selected != mode and self.tabs.select() == str(panel):
                 self.tabs.select(self.audio_tab)
-            self.tabs.tab(panel, state='normal' if selected == mode else 'disabled')
+            inactive = 'hidden' if mode in HID_MODES else 'disabled'
+            self.tabs.tab(panel, state='normal' if selected == mode else inactive)
+        if selected in HID_MODES:
+            self.hid_settings_button.pack(anchor='w', pady=(8, 0))
+        else:
+            self.hid_settings_button.pack_forget()
         if not route.studio_device:
             self.studio_card.grid_remove()
             self.xinput_note.configure(text=route.note)
@@ -263,13 +317,16 @@ class UnifiedApp(App):
 
     def _render_transport(self):
         state = self.coordinator.snapshot()
-        transition = state.phase in ('starting', 'stopping', 'cleanup_failed') or self.resources.pending or bool(self.resources.error)
+        discovery_error = self.hid_discovery_error()
+        discovery_pending = self.hid_discovery_pending()
+        transition = (state.phase in ('starting', 'stopping', 'cleanup_failed')
+                      or self.resources.pending or bool(self.resources.error) or bool(discovery_error))
         self.start_button.configure(text='선택 방식으로 전환' if state.active and state.active != state.selected else '시작',
                                     command=self.start,
-                                    state='disabled' if self._close_requested or transition or self.games_busy or state.active == state.selected else 'normal')
+                                    state='disabled' if self._close_requested or transition or self.games_busy or discovery_pending or state.active == state.selected else 'normal')
         if self._close_requested and not self.closing:
             self.start_button.configure(text='종료 취소', command=self.cancel_close, state='normal')
-        self.stop_button.configure(state='normal', text='정리 재시도' if state.cleanup_pending or self.resources.error else '전체 정지')
+        self.stop_button.configure(state='normal', text='정리 재시도' if state.cleanup_pending or self.resources.error or discovery_error else '전체 정지')
         self.output_choice.configure(state='disabled' if self._close_requested or state.phase in ('starting', 'stopping') else 'readonly')
         active = LABELS.get(state.active, '없음')
         self.actual.set(f'활성 출력: {active} · {PHASES[state.phase]}')
@@ -279,6 +336,10 @@ class UnifiedApp(App):
             self.actual.set(f'활성 출력: {active} · DS5 Xbox 호환 경로 실행 중')
         if self.resources.error:
             self.actual.set('활성 출력: 없음 · DS5 보조 출력 정리 미완료')
+        elif discovery_error:
+            self.actual.set('활성 출력: 없음 · 패드 조회 핸들 정리 미완료')
+        elif discovery_pending:
+            self.actual.set('활성 출력: 없음 · 패드 조회 작업 중')
         if external_owner(state) or not ROUTES[state.selected].studio_device:
             # The inherited summary refers to the saved Studio destination and
             # DS5 engine only. Neither describes a Bridge/XInput output owner.
@@ -288,6 +349,8 @@ class UnifiedApp(App):
         locked = external_owner(state) or transition
         self.xinput_panel.set_locked(locked)
         self.bridge_panel.set_locked(locked)
+        for panel in self.hid_panels.values():
+            panel.set_locked(locked or state.owner_mode is not None or self._close_requested or discovery_pending)
         self._sync_quick()
         # Capture/PC values remain live only for the established DS5 engine.
         if locked or state.owner_mode and state.owner_mode != state.selected:
@@ -346,8 +409,8 @@ class UnifiedApp(App):
                 raise ValueError('게임별 캡처는 Windows에서만 사용할 수 있습니다.')
             capture = CaptureConfig(mode='process', process_pid=pid, expected_process=expected,
                                     process_channels=CHANNELS[self.channel.get()], **common)
-        elif mode == 'ds5bridgelight':
-            # The Bridge owner resolves this explicit name/default on its worker.
+        elif mode == 'ds5bridgelight' or mode in HID_MODES:
+            # These owners resolve the explicit name/default on their workers.
             # Even enumeration creates and closes PortAudio resources and must
             # not run on Tk while a transition or stop is being coordinated.
             capture = CaptureConfig(**common)
@@ -357,6 +420,12 @@ class UnifiedApp(App):
             if len(matches) != 1:
                 raise ValueError('선택한 오디오 장치가 없거나 이름이 중복됩니다. 입력을 다시 선택하세요.')
             capture = CaptureConfig(device_index=int(matches[0]['index']), expected_device=matches[0], **common)
+        if mode in HID_MODES:
+            panel = self.hid_panels[mode]
+            studio, output_device = panel.settings()
+            return dict(capture=capture, controls=deepcopy(self.controls), studio=studio,
+                        output_device=output_device,
+                        capture_name=None if pid or self.source.get() == AUTO else self.source.get())
         if mode == 'ds5bridgelight':
             studio, contract = self.bridge_panel.settings()
             return dict(capture=capture, controls=deepcopy(self.controls), studio=studio,
@@ -374,6 +443,12 @@ class UnifiedApp(App):
             return
         if self.games_busy:
             self.status.set('게임 목록 조회가 완료된 뒤 시작하세요.')
+            return False
+        if self.hid_discovery_pending():
+            self.status.set('패드 조회가 완료된 뒤 시작하세요.')
+            return False
+        if self.hid_discovery_error():
+            self.status.set(self.hid_discovery_error() + ' · 정리 재시도를 누르세요.')
             return False
         state = self.coordinator.snapshot()
         if state.phase in ('starting', 'stopping', 'cleanup_failed') or self.resources.pending or self.resources.error:
@@ -428,6 +503,9 @@ class UnifiedApp(App):
         self.intent_generation += 1
         self.device_read_after_stop = False
         self.coordinator.stop()
+        for panel in self.hid_panels.values():
+            if panel.cleanup_error and not panel.refreshing:
+                panel.begin_refresh(cleanup_only=True)
         if self.closing and getattr(self, '_desktop_shutdown_ready', False):
             return False
         self.coordinator.set_start_barrier(False)
@@ -442,15 +520,18 @@ class UnifiedApp(App):
         if schedule:
             self._poll_id = None
         try:
+            for panel in self.hid_panels.values():
+                panel.poll_refresh()
             if self.resources.pending:
                 ready, error = self.resources.poll()
                 self.coordinator.set_start_barrier(ready, error)
             state = self.coordinator.poll()
             self.engine = self.coordinator.ds5_engine
             self.stopping = state.phase == 'stopping'
-            key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending)
+            discovery_error = self.hid_discovery_error()
+            key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending, discovery_error)
             if key != self._status_key:
-                self.status.set(self.resources.error or state.error or ('DS5 보조 출력·장치 작업 종료를 확인하고 있습니다.' if self.resources.pending else state.message))
+                self.status.set(self.resources.error or discovery_error or state.error or ('DS5 보조 출력·장치 작업 종료를 확인하고 있습니다.' if self.resources.pending else state.message))
                 self._status_key = key
                 self.last_render = None
             self.render()
@@ -459,7 +540,7 @@ class UnifiedApp(App):
                 self.device_read_after_stop = False
                 if state.selected == 'ds5light' and self._device_read_intent == self.intent_generation:
                     self.refresh_device()
-            if self._close_requested and not self.resources.pending and not self.resources.error and state.phase in ('stopped', 'error') and not state.cleanup_pending:
+            if self._close_requested and not self.hid_discovery_pending() and not discovery_error and not self.resources.pending and not self.resources.error and state.phase in ('stopped', 'error') and not state.cleanup_pending:
                 if self._poll_id is not None:self.root.after_cancel(self._poll_id)
                 self._poll_id = None
                 # The original shutdown still owns its durable remap/HidHide
@@ -552,6 +633,8 @@ class UnifiedApp(App):
             document['selected_output'] = self.coordinator.snapshot().selected
             document['xinput'] = self.xinput_panel.document()
             document['bridge'] = self.bridge_panel.document()
+            for mode, panel in self.hid_panels.items():
+                document[mode] = panel.document()
             self.output_store.save(document)
         except Exception as exc:
             self.status.set('통합 설정 저장 실패 · 기존 파일 보존: ' + str(exc))
@@ -592,7 +675,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.0 Beta · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.1 Beta · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')

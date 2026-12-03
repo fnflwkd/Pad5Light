@@ -7,8 +7,10 @@ Factories and adapters must not start output in their constructors.
 from dataclasses import dataclass
 import threading
 
+from unified_routes import ROUTES, SWITCH_MOTORS
 
-MODES = ('ds5light', 'ds5bridgelight', 'xinputlight')
+
+MODES = tuple(ROUTES)
 
 
 class SessionLease:
@@ -99,8 +101,11 @@ class UnifiedSession:
         if factories is None:
             from unified_backends import DS5Backend, XInputBackend
             from unified_bridge_backend import BridgeBackend
+            from hid_haptics_backend import Apex6ProBackend, SwitchHapticsBackend
             factories = {'ds5light': DS5Backend, 'ds5bridgelight': BridgeBackend,
-                         'xinputlight': XInputBackend}
+                         'xinputlight': XInputBackend, 'apex6pro': Apex6ProBackend}
+            for route, motor in SWITCH_MOTORS.items():
+                factories[route] = lambda settings, motor=motor: SwitchHapticsBackend(dict(settings, motor_mode=motor))
         self._factories = dict(factories)
         self._lock = threading.RLock()
         self._wake = threading.Event()
@@ -164,7 +169,7 @@ class UnifiedSession:
     def request_gains(self, mode, generation, intensity, haptics_gain):
         """Memory-only handoff to the currently active external output."""
         with self._lock:
-            if (mode not in ('xinputlight', 'ds5bridgelight') or self._status.phase != 'running'
+            if (mode not in ROUTES or ROUTES[mode].studio_device or self._status.phase != 'running'
                     or self._status.active != mode or self._status.selected != mode
                     or self._status.generation != generation or self._lease is None
                     or self._lease.cancelled.is_set()):

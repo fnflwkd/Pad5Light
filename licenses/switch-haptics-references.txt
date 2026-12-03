@@ -1,0 +1,83 @@
+Switch Bluetooth body-rumble implementation references
+
+switch_haptics.py is an independent Python implementation. Protocol fields,
+wire-level numeric measurements and observed transport timing were checked
+against the sources below. No SDL or Linux source, lookup tables, or binary
+is incorporated. The stereo window, energy crossover and output gain are
+project decisions. No source from third-party firmware was incorporated.
+
+dekuNukem and Nintendo_Switch_Reverse_Engineering contributors
+Revision b354f21ae81f7b0d1d060b2b61e66ad0d9bc1756
+Bluetooth reports, subcommands and measured actuator encodings
+https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/tree/b354f21ae81f7b0d1d060b2b61e66ad0d9bc1756
+A root license is not stated. The original notes and tables are not distributed.
+
+Simple DirectMedia Layer (SDL), original Switch HIDAPI driver
+Revision f5e5f6588921eed3d7d048ce43d9eb1ff0da0ffc, release-3.2.30
+https://github.com/libsdl-org/SDL/blob/f5e5f6588921eed3d7d048ce43d9eb1ff0da0ffc/src/joystick/hidapi/SDL_hidapi_switch.c
+zlib license, reproduced below as an acknowledgment.
+
+Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+Linux hid-nintendo, Daniel J. Ogorchock, 2019-2021.
+Revision 5ed2c28c56b1c4d5f88f4abf3dfd596f643b1af8, blob b6a9a0f3966ee0d1853aba4b42c1fca2f94d70a1.
+https://linux.googlesource.com/linux/kernel/git/torvalds/linux/+/5ed2c28c56b1c4d5f88f4abf3dfd596f643b1af8/drivers/hid/hid-nintendo.c
+Per-file SPDX identifier GPL-2.0+. Reference only.
+
+Existing hidapi Python binding and Windows implementation (version 0.15.0)
+https://github.com/trezor/cython-hidapi/blob/0b5671548f20d4e2cb4bbb95b7821839da5de146/LICENSE.txt
+https://github.com/libusb/hidapi/blob/d6b2a974608dec3b76fb1e36c189f22b9cf3650c/LICENSE.txt
+Both projects offer GPLv3, BSD-style, and original license alternatives.
+The package's existing HIDAPI distribution notices continue to apply.
+
+HIDMaestro contributors, Nintendo Switch Pro Controller HAC-013 Bluetooth SDP
+capture. Hardware collection and report verification: issue #37 and commit
+e98891bcdd167a1799bf96e484b389552a801cc8. Exact reference bytes in offline
+tests. The application independently matches the measured report fields.
+https://github.com/hifihedgehog/HIDMaestro/issues/37
+https://github.com/hifihedgehog/HIDMaestro/commit/e98891bcdd167a1799bf96e484b389552a801cc8
+https://github.com/hifihedgehog/HIDMaestro/blob/e98891bcdd167a1799bf96e484b389552a801cc8/LICENSE
+
+MIT License
+
+"And we talk of Christ, we rejoice in Christ, we preach of Christ, we prophesy of Christ,
+and we write according to our prophecies, that our children may know to what source they
+may look for a remission of their sins." — 2 Nephi 25:26
+
+Glory, honor, and praise to the Lord Jesus Christ, the source of all truth, forever and ever.
+
+Copyright (c) 2026 HIDMaestro Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
