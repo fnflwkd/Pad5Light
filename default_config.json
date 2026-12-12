@@ -1,6 +1,6 @@
 {
   "mode": "normal",
-  "bypass": true,
+  "bypass": false,
   "strength": 0.55,
   "background": true,
   "transient": true,

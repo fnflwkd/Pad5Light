@@ -85,6 +85,15 @@ static DWORD WINAPI consume(void *unused) {
     (void)unused;
     return ProcessTrace(&reader,1,NULL,NULL);
 }
+/* Version 2 publishes and flushes the clock before a callback can write X. */
+static ULONG announce_ready(void) {
+    if (xinput_mode) {
+        LARGE_INTEGER frequency;
+        if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) return ERROR_INVALID_DATA;
+        if (printf("READY %lld 2\n", (long long)frequency.QuadPart) < 0) return ERROR_WRITE_FAULT;
+    } else if (puts("READY") == EOF) return ERROR_WRITE_FAULT;
+    return fflush(stdout) == 0 ? ERROR_SUCCESS : ERROR_WRITE_FAULT;
+}
 /* Exercise both manifest pointer widths without starting a trace. */
 static int self_test(void) {
     BYTE bytes[256]={0};
@@ -107,6 +116,7 @@ static int self_test(void) {
         record.UserDataLength--; observe(&record);
         if (output_count!=before+1) return 1;
         xinput_mode=1;
+        if (announce_ready()) return 1;
         record.UserDataLength++;
         record.EventHeader.TimeStamp.QuadPart=12345678;
         observe(&record);
@@ -158,17 +168,12 @@ int main(int argc,char **argv) {
     if (reader==INVALID_PROCESSTRACE_HANDLE) err=GetLastError();
     if (!err) err=EnableTraceEx2(session,&ucx,EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                                  TRACE_LEVEL_VERBOSE,0x80,0,0,NULL);
+    if (!err) err=announce_ready();
     if (!err) {
         worker=CreateThread(NULL,0,consume,NULL,0,NULL);
         if (!worker) err=GetLastError();
     }
     if (!err) {
-        if (xinput_mode) {
-            LARGE_INTEGER frequency;
-            QueryPerformanceFrequency(&frequency);
-            printf("READY %lld\n", (long long)frequency.QuadPart);
-        } else puts("READY");
-        fflush(stdout);
         ULONGLONG start=GetTickCount64();
         do {
             DWORD available=0;

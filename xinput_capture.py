@@ -14,9 +14,10 @@ import pyaudiowpatch as pa
 
 from input_resampler import StreamingStereoResampler
 from channel_mix import ChannelMixer
-from process_audio import ProcessCaptureStream
+from process_audio import ProcessBufferExpired, ProcessCaptureStream, ProcessStartupCleanupError
 from process_list import process_identity
 from windows_audio import attach_endpoint_ids
+from xinput_diagnostics import finite_or_none
 
 
 SAMPLE_RATE = 48000
@@ -127,8 +128,8 @@ class CaptureSession:
     """A single-owner, nonblocking capture session; no automatic source changes.
 
     ``captured_at`` uses perf_counter throughout capture, engine and output.
-    It is a conservative queue-age estimate for WASAPI and the unchanged helper
-    QPC timestamp for process capture. It is not measured
+    It is a queue-age estimate for device capture and the oldest contributing
+    process packet's WASAPI first-frame QPC. It is not measured
     acoustic latency. A caller must expire motor commands while reads return
     None, and stop output immediately if a read raises.
     """
@@ -168,6 +169,13 @@ class CaptureSession:
         except Exception as exc:
             self.error = str(exc)
             self.status = 'error'
+            if isinstance(exc, ProcessStartupCleanupError):
+                # The constructor's first close already failed. Keep that
+                # specific owner in the session handoff barrier as well as
+                # the process registry, just like a failed device open.
+                self._stream = exc.stream
+                self._cleanup_failure_unreported = str(exc)
+                raise
             try:
                 self.close()
             except Exception as cleanup_error:
@@ -190,7 +198,8 @@ class CaptureSession:
             raise RuntimeError('Selected process changed before capture startup')
         self.source_rate = SAMPLE_RATE
         self.source_channels = self.config.process_channels
-        # The helper's Stopwatch timestamp and Python perf_counter use QPC.
+        # GetBuffer first-frame QPC (100 ns converted to seconds) and
+        # perf_counter share the same epoch. Stopwatch is diagnostic only.
         # Keep that epoch unchanged. Python 3.12 monotonic uses the coarser
         # GetTickCount64 clock, so a measured offset is not an exact conversion.
         self._stream = ProcessCaptureStream(self.config.process_pid, self.source_channels)
@@ -237,19 +246,58 @@ class CaptureSession:
         if self.error is not None:
             raise RuntimeError('Capture session failed; stop and start again: ' + self.error)
         try:
-            if self.config.mode == 'process':
+            trace = getattr(self, 'trace', None)
+            process = self.config.mode == 'process'
+            if process:
+                if trace:
+                    trace.stage('capture', 'identity_check')
                 self._check_process()
+            if trace:
+                trace.stage('capture', 'available_enter')
+                available_enter = time.perf_counter()
             available = self._stream.get_read_available()
+            observed_at = time.perf_counter()
+            if trace:
+                available_return = observed_at
+                trace.stage('capture', 'available_return', frames=available, enter_qpc=available_enter)
+                if process:
+                    self._trace_discard(trace)
             if available < CAPTURE_FRAMES:
                 return None
-            observed_at = time.perf_counter()
-            if self.config.mode == 'process':
+            if process:
                 # Fragments of the same helper packet retain the same capture
                 # time; reading another fragment must not renew its expiry.
                 captured_at = self._stream.pending_time
             else:
                 captured_at = observed_at - available / self.source_rate
-            data = self._stream.read(CAPTURE_FRAMES, exception_on_overflow=False)
+            if trace:
+                observed_stamp = finite_or_none(captured_at)
+                trace.stage('capture', 'read_enter', available=available, captured_qpc=observed_stamp)
+                read_enter = time.perf_counter()
+            try:
+                data = self._stream.read(CAPTURE_FRAMES, exception_on_overflow=False)
+            except ProcessBufferExpired:
+                if not process:
+                    raise
+                if trace:
+                    self._trace_discard(trace)
+                    trace.stage('capture', 'waiting_after_discard')
+                return None
+            if trace:
+                read_return = time.perf_counter()
+            timing = getattr(self._stream, 'last_read_timing', None) if process else None
+            if isinstance(timing, dict):
+                captured_at = timing['original_pcm_qpc']
+            if trace:
+                if process:
+                    self._trace_discard(trace)
+                self.read_timing = dict(available_frames=available, available_enter_qpc=available_enter,
+                    available_return_qpc=available_return, available_ms=(available_return-available_enter)*1000,
+                    read_enter_qpc=read_enter, read_return_qpc=read_return, read_ms=(read_return-read_enter)*1000,
+                    original_pcm_qpc=observed_stamp)
+                if isinstance(timing, dict):
+                    self.read_timing.update(timing)
+                trace.stage('capture', 'preprocess', **self.read_timing)
             if len(data) != CAPTURE_FRAMES * self.source_channels * 2:
                 raise RuntimeError('Capture returned an incomplete PCM block')
             cfg = self.config
@@ -271,6 +319,12 @@ class CaptureSession:
             self.error = str(exc)
             self.status = 'error'
             raise
+
+    def _trace_discard(self, trace):
+        discards = getattr(self._stream, 'discards', None)
+        if isinstance(discards, list):
+            for item in discards:
+                trace.record('process_discard', **item)
 
     def close(self):
         """Close owned input resources; retain failed owners for an explicit retry."""

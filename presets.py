@@ -1,17 +1,23 @@
-"""Versioned PC-only slots. Never persist process IDs or device settings."""
+"""Versioned PC slots. Store output configuration, never live I/O permission."""
 import json
+import hashlib
 import math
 import os
 import tempfile
 from pathlib import Path
+from driver_state import check_settings_source
 
 SLOT_COUNT = 12
 
 
-def validate(value):
+def validate(value, *, allow_outputs=True):
     if not isinstance(value, dict):
         raise ValueError('프리셋 형식 오류')
     keys = {'name', 'game_exe', 'scope', 'channels', 'input', 'output', 'controls'}
+    if allow_outputs and 'outputs' in value:
+        from output_presets import validate_outputs
+        validate_outputs(value['outputs'])
+        keys.add('outputs')
     if set(value) != keys:
         raise ValueError('프리셋 항목 오류')
     for key in ('name', 'game_exe', 'input', 'output'):
@@ -49,17 +55,21 @@ class PresetStore:
         self.path = Path(path)
         self.slots = [None] * SLOT_COUNT
         self.error = None
+        self._source = None
+        self._version = None
         try:
             if self.path.exists():
-                doc = json.loads(self.path.read_text(encoding='utf-8'))
-                if not isinstance(doc,dict) or type(doc.get('version')) is not int or doc.get('version') not in (1,2,3,4,5) or not isinstance(doc.get('slots'), list) or len(doc['slots']) != SLOT_COUNT:
+                self._source = self.path.read_bytes()
+                doc = json.loads(self._source.decode('utf-8'))
+                if not isinstance(doc,dict) or type(doc.get('version')) is not int or doc.get('version') not in (1,2,3,4,5,6) or not isinstance(doc.get('slots'), list) or len(doc['slots']) != SLOT_COUNT:
                     raise ValueError('지원하지 않는 프리셋 파일 형식')
                 for item in doc['slots']:
                     if item is not None:
-                        validate(item)
+                        validate(item, allow_outputs=doc['version'] == 6)
                 self.slots = doc['slots']
+                self._version = doc['version']
         except Exception as exc:
-            self.error = str(exc)
+            self.error = str(exc) or type(exc).__name__
 
     def save(self, index, value):
         if self.error:
@@ -69,21 +79,35 @@ class PresetStore:
         if value is not None:validate(value)
         slots = list(self.slots)
         slots[index] = json.loads(json.dumps(value, allow_nan=False))
-        payload = json.dumps({'version': 5 if any(s and s['channels']==8 for s in slots) else 4, 'slots': slots}, ensure_ascii=False, indent=2)
+        version = 5 if any(s and s['channels'] == 8 for s in slots) else 4
+        if self._version == 6 or any(s and 'outputs' in s for s in slots):
+            version = 6
+        payload = json.dumps({'version': version, 'slots': slots}, ensure_ascii=False, indent=2)
+        raw = payload.replace('\n', os.linesep).encode('utf-8')
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        old_version=json.loads(self.path.read_text(encoding='utf-8')).get('version') if self.path.exists() else None
-        if old_version in (1,2,3) or old_version==4 and any(s and s['channels']==8 for s in slots):
-            backup=self.path.with_name(self.path.stem+f'.v{old_version}.backup.json')
+        if self._version is not None and self._version < version:
+            check_settings_source(self.path, self._source)
+            backup = self.path.with_name(self.path.stem + f'.v{self._version}.backup.json')
+            if version == 6 and backup.exists() and backup.read_bytes() != self._source:
+                # An earlier 4 -> 5 -> 4 cycle may already own the named backup.
+                fingerprint = hashlib.sha256(self._source).hexdigest()[:16]
+                backup = self.path.with_name(self.path.stem + f'.v{self._version}.{fingerprint}.backup.json')
+                if backup.exists() and backup.read_bytes() != self._source:
+                    raise ValueError('기존 백업과 프리셋 내용이 다릅니다. 백업 파일을 확인하세요.')
             if not backup.exists():
-                with backup.open('xb') as f: f.write(self.path.read_bytes())
+                with backup.open('xb') as f:
+                    f.write(self._source)
         name = None
         try:
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent, delete=False) as f:
+            with tempfile.NamedTemporaryFile(mode='wb', dir=self.path.parent, delete=False) as f:
                 name = f.name
-                f.write(payload)
+                f.write(raw)
                 f.flush()
                 os.fsync(f.fileno())
+            check_settings_source(self.path, self._source)
             os.replace(name, self.path)
+            self._source = raw
+            self._version = version
             self.slots = slots
         finally:
             if name and Path(name).exists():

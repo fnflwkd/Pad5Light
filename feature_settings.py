@@ -9,11 +9,12 @@ def fingerprint(value):
 
 class FeatureStore:
     def __init__(self,path):
-        self.path=Path(path);self.error=None
+        self.path=Path(path);self.error=None;self._source=None
         self.value={'version':1,'games':{},'shortcut':{'enabled':False,'keys':'F13'}}
         try:
             if self.path.exists():
-                doc=json.loads(self.path.read_text(encoding='utf-8'));self.validate(doc);self.value=doc
+                self._source=self.path.read_bytes()
+                doc=json.loads(self._source.decode('utf-8'));self.validate(doc);self.value=doc
         except Exception as exc:self.error=str(exc)
     @staticmethod
     def validate(doc):
@@ -28,7 +29,7 @@ class FeatureStore:
     def save(self,doc):
         if self.error:raise ValueError('Unreadable feature settings preserved: '+self.error)
         self.validate(doc)
-        atomic_json(self.path,doc,allow_nan=False)
+        self._source=atomic_json(self.path,doc,allow_nan=False,expected_source=self._source)
         self.value=copy.deepcopy(doc)
     def link(self,path,slot,preset):
         validate(preset);doc=copy.deepcopy(self.value)

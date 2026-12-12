@@ -7,7 +7,7 @@ Factories and adapters must not start output in their constructors.
 from dataclasses import dataclass
 import threading
 
-from unified_routes import ROUTES, SWITCH_MOTORS
+from unified_routes import HID_MODES, ROUTES, SWITCH_MOTORS
 
 
 MODES = tuple(ROUTES)
@@ -96,7 +96,7 @@ class SessionStatus:
 
 
 class UnifiedSession:
-    def __init__(self, factories=None, *, selected='ds5light'):
+    def __init__(self, factories=None, *, selected='ds5light', xinput_diagnostics=None):
         self._check_mode(selected)
         if factories is None:
             from unified_backends import DS5Backend, XInputBackend
@@ -104,6 +104,8 @@ class UnifiedSession:
             from hid_haptics_backend import Apex6ProBackend, SwitchHapticsBackend
             factories = {'ds5light': DS5Backend, 'ds5bridgelight': BridgeBackend,
                          'xinputlight': XInputBackend, 'apex6pro': Apex6ProBackend}
+            if xinput_diagnostics is not None:
+                factories['xinputlight'] = lambda settings: XInputBackend(settings, diagnostics=xinput_diagnostics)
             for route, motor in SWITCH_MOTORS.items():
                 factories[route] = lambda settings, motor=motor: SwitchHapticsBackend(dict(settings, motor_mode=motor))
         self._factories = dict(factories)
@@ -149,6 +151,16 @@ class UnifiedSession:
         with self._lock:
             return self._status
 
+    def battery_source(self, mode, generation):
+        """An immutable field (or XInput slot) from the live owner only. No I/O."""
+        with self._lock:
+            state = self._status
+            if (state.phase != 'running' or state.active != mode or state.owner_mode != mode
+                    or state.generation != generation or self._lease is None
+                    or self._lease.generation != generation or self._lease.cancelled.is_set()):
+                return None
+            return getattr(self._owner, 'battery_source', None)
+
     def unavailable_reason(self, mode):
         """Declared product capability only; selecting/restoring performs no I/O."""
         self._check_mode(mode)
@@ -167,15 +179,24 @@ class UnifiedSession:
             return self._request(self._status.selected, settings)
 
     def request_gains(self, mode, generation, intensity, haptics_gain):
-        """Memory-only handoff to the currently active external output."""
+        return self._request_live(mode, generation, 'request_gains', intensity, haptics_gain)
+
+    def request_curve(self, mode, generation, curve):
+        if mode != 'xinputlight' and mode not in HID_MODES:
+            return False
+        return self._request_live(mode, generation, 'request_curve', curve)
+
+    def _request_live(self, mode, generation, method, *values):
+        """Acknowledge mailbox acceptance only. Never start or reopen an output."""
         with self._lock:
             if (mode not in ROUTES or ROUTES[mode].studio_device or self._status.phase != 'running'
                     or self._status.active != mode or self._status.selected != mode
+                    or self._status.owner_mode != mode or type(generation) is not int
                     or self._status.generation != generation or self._lease is None
-                    or self._lease.cancelled.is_set()):
+                    or self._lease.generation != generation or self._lease.cancelled.is_set()):
                 return False
-            request = getattr(self._owner, 'request_gains', None)
-            return request is not None and request(intensity, haptics_gain)
+            request = getattr(self._owner, method, None)
+            return request is not None and request(*values)
 
     def switch(self, mode, settings):
         self._check_mode(mode)

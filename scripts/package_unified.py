@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from package_notices import collect
+from unified_routes import HID_MODES
 from scripts.unified_build_provenance import APPLICATION, digest, tree_files, validate_build
 
 
@@ -68,9 +70,7 @@ def package(folder):
         'No upstream Bridge firmware, companion, WDL resampler or related UI assets\n'
         'are included in this executable. Local PCM packing, read-only WinUSB STATUS/IDENTITY\n'
         'client and Studio-style PortAudio/WASAPI lifecycle adapters are separate\n'
-        'Python code; the Studio-derived pipeline keeps its own MPL/MIT notices. Research scripts\n'
-        'in the source archive preserve pinned source references and extract upstream code only\n'
-        'into the research work directory with the original notices when explicitly executed.\n'
+        'Python code. The Studio-derived pipeline keeps its own MPL/MIT notices.\n'
         'Bridge host transport is implemented with explicit selection and manual raw-mode conditions.\n'
         'Firmware 2.0.1/protocol 1.24 DS/DualSense is the conditional profile, not hardware certification.\n'
         'No firmware setting writes, complete neutral readback, firmware flush or physical-zero ACK.\n'
@@ -78,12 +78,14 @@ def package(folder):
         'See docs/USER_GUIDE_EN.md in Pad5Light-source.zip.\n',
         encoding='utf-8')
     (folder / 'MODIFICATIONS.txt').write_text(
-        'Pad5Light 1.4.4 Beta (formerly DS5Light), 2026-12-03.\n'
+        'Pad5Light 1.4.5 (formerly DS5Light), 2026-12-13.\n'
+        'Updated the Tk dashboard, remap and input-test views, contextual help, and battery display.\n'
+        'Game presets include independent output settings. New profiles enable PC suppression.\n'
         'Built at the DS5Light author request with Codex assistance.\n'
         'DS5Light public content reference: da5a9d8ebcc2eb517c09a3a6ce0f7eaf1b0273dd.\n'
         'Local DS5Light 1.3.4 QA source: 64b77a57030bb89b42beb09fd3260bfd6acd7a8b.\n'
         'QA product freeze: b3ca21d92df22f3c27a28eec8c4be84f444d7a88.\n'
-        'Reviewed intent merge; no established common Git ancestor. Historical notes: Git tag v1.4.4-beta.\n'
+        'Reviewed intent merge; no established common Git ancestor.\n'
         'Studio-derived DSP base: 76b2e0a762a6b0d73a9d512a68e2282fb29207cb.\n'
         'One GUI selects one active output; switching stops and cleans the old session.\n'
         'Existing Studio PCM path and separate PC Studio-derived XInput path are preserved.\n'
@@ -92,6 +94,15 @@ def package(folder):
         'Host cleanup failures retain ownership; firmware/BT tail remains unverified. No fake default.\n'
         'Game-input acquisition and Flydigi trigger transport are not implemented.\n'
         'Physical controller compatibility and haptic quality are not validated.\n'
+        'Development addition 2026-12-03: Switch Bluetooth frequency/amplitude output and\n'
+        'APEX 6 Pro dedicated-receiver grip waveform output reuse the PC capture and DSP.\n'
+        'Explicit selection, protocol preflight, bounded audio queue and retained failed cleanup.\n'
+        'No new controller driver or runtime dependency. Hardware compatibility is unverified.\n'
+        'Updates from 2026-12-12: shutdown, diagnostics, capture timing, HID cleanup,\n'
+        'per-output curves, remap retry selection and ViGEm enumeration checks.\n'
+        'Additional changes: capture failure handling, output cancellation, Tk polling,\n'
+        'settings conflict detection, multichannel mixing and packaging checks.\n'
+        'See docs/hid-haptics.md and THIRD_PARTY/HID-haptics for scope and source notices.\n'
         'See START_HERE.txt and Pad5Light-source.zip for scope and build instructions.\n'
         'Original notices and per-file licenses remain in force.\n', encoding='utf-8')
     manifest = []
@@ -111,6 +122,8 @@ def package(folder):
         wdl_reference_commit='afc0f78dca4a1743a948839ac75f4d7059d739c3',
         bridge_actual_transport_implemented=True, bridge_actual_device_validation=False,
         bridge_contract='host_cleanup_manual_raw_readonly_preflight',
+        hid_routes=list(HID_MODES),
+        hid_actual_device_validation=False,
         executable_sha256=digest(folder / (APPLICATION + '.exe')),
         native_build=receipt['inputs']['native_build'],
         runtime_input_sources=receipt['inputs']['sources'],
@@ -138,7 +151,9 @@ def verify_package(folder):
     with zipfile.ZipFile(folder / 'Pad5Light-source.zip') as archive:
         entries = manifest['source_files']
         names = [entry['file'] for entry in entries]
-        if len(names) != len(set(names)) or set(archive.namelist()) != set(names) | {'SOURCE_MANIFEST.json'}:
+        members = archive.namelist()
+        if (len(names) != len(set(names)) or len(members) != len(names) + 1
+                or set(members) != set(names) | {'SOURCE_MANIFEST.json'}):
             raise RuntimeError('Corresponding source archive inventory mismatch')
         if json.loads(archive.read('SOURCE_MANIFEST.json')) != entries:
             raise RuntimeError('Corresponding source manifests differ')
@@ -158,14 +173,25 @@ def verify_package(folder):
 def portable(folder):
     folder = Path(folder).resolve()
     verify_package(folder)
-    target = folder.parent / 'Pad5Light-1.4.4-beta-Windows-x64.zip'
-    with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(p for p in folder.rglob('*') if p.is_file()):
-            archive.write(path, path.relative_to(folder.parent))
-    with zipfile.ZipFile(target) as archive:
-        damaged = archive.testzip()
-        if damaged:
-            raise RuntimeError('Damaged package member: ' + damaged)
+    # Never sweep a previously launched user's settings or diagnostics into a ZIP.
+    allowed = set(validate_build(folder)['frozen_files']) | set(notice_files(folder))
+    allowed.update(('Pad5Light-source.zip', 'build-manifest.json', 'build-receipt.json',
+                    'SOURCES.md', 'START_HERE.txt', 'RUMBLE_TEST_KO.md'))
+    allowed.update(p.relative_to(ROOT).as_posix() for p in tree_files(ROOT / 'studio-presets'))
+    if {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()} != allowed:
+        raise RuntimeError('Unexpected portable inventory; use a fresh build folder')
+    target = folder.parent / 'Pad5Light-1.4.5-Windows-x64.zip'
+    # Keep the previous verified ZIP intact through compression and CRC checks.
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='pad5-zip-') as staging:
+        pending = Path(staging) / target.name
+        with zipfile.ZipFile(pending, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(folder / name for name in allowed):
+                archive.write(path, path.relative_to(folder.parent))
+        with zipfile.ZipFile(pending) as archive:
+            damaged = archive.testzip()
+            if damaged:
+                raise RuntimeError('Damaged package member: ' + damaged)
+        pending.replace(target)
     print('Portable archive:', target)
     return target
 

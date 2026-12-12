@@ -2,6 +2,17 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.5 — 2026-12-13
+
+- Stopping vibration now takes priority during shutdown. Fixed stale output and cancelled jobs taking effect during transitions.
+- Improved automatic audio device selection, game capture timing, Switch frame deadlines, APEX 6 Pro identification and cleanup, and virtual Xbox device discovery.
+- The last error can be exported after restarting. Improved settings conflict protection and reduced multichannel processing and UI overhead.
+- Adjust response curves live on XInput, both Switch modes and APEX 6 Pro. Existing default curves remain unchanged.
+- Game presets store output settings and strength for all six modes. New configurations enable PC suppression at 55%. Existing choices are retained.
+- Redesigned the interface.
+
+Older presets are backed up before conversion. Earlier versions cannot read the new format. The development suite passed 2,259 checks. Physical controller behavior and reported interruptions still need field verification.
+
 ## Pad5Light 1.4.4 Beta — 2026-12-04
 
 - Issue #4: Retry a missed APEX 6 Pro receiver identity reply and resume on the same controller. Increase grip output at 200%.

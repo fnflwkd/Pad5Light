@@ -7,21 +7,32 @@ from copy import deepcopy
 from dataclasses import asdict
 import json
 import math
-import os
 from pathlib import Path
 from types import SimpleNamespace
 import tkinter as tk
 from tkinter import ttk
 
-from driver_state import atomic_json
+from driver_state import atomic_json, check_settings_source
 from unified_routes import HID_MODES, ROUTES, SWITCH_MOTORS
-from xinput_app import App as LegacyXInputUI
-from xinput_pipeline import StudioSettings, MotorSettings, MOTOR_CURVE_REVISION, migrate_motor_curve
+from xinput_app import (App as LegacyXInputUI, IncidentExport, NATIVE_AUDIO_HELP,
+                        curve_backup_path, preserve_migration_source)
+from xinput_diagnostics import default_log
+from xinput_pipeline import (StudioSettings, MotorSettings, MOTOR_CURVE_REVISION, migrate_motor_curve,
+                             CURVE_MIN, CURVE_MAX, CURVE_STEP, MOTOR_CURVE_DEFAULT,
+                             WAVEFORM_CURVE_DEFAULT, validate_curve)
 
 
 MODES = {'Mix': 1, 'Replace': 2, 'Native only': 0}
 INTEGER_STUDIO = ('cutoff', 'slope', 'smooth', 'xover', 'low_gain', 'high_gain',
                   'gate', 'intensity', 'native_level', 'aa_mode')
+
+
+def default_curve(mode):
+    if mode in ('xinputlight', 'switch_rotary'):
+        return MOTOR_CURVE_DEFAULT
+    if mode in ('switch_haptics', 'apex6pro'):
+        return WAVEFORM_CURVE_DEFAULT
+    raise ValueError('This output has no strength curve')
 
 
 def default_xinput():
@@ -35,7 +46,7 @@ def default_bridge():
 
 
 def default_hid(mode):
-    value = {'studio': asdict(StudioSettings()), 'output_device': None}
+    value = {'studio': asdict(StudioSettings()), 'output_device': None, 'curve': default_curve(mode)}
     if mode == 'apex6pro':
         from apex_haptics import DEFAULT_GRIP_BOOST
         value['grip_boost'] = DEFAULT_GRIP_BOOST
@@ -45,6 +56,7 @@ def default_hid(mode):
 def validate_hid(mode, value):
     if mode not in HID_MODES or not isinstance(value, dict) or not isinstance(value.get('studio'), dict):
         raise ValueError('Invalid HID output settings')
+    validate_curve(value.get('curve', default_curve(mode)))
     studio = StudioSettings(**value['studio'])
     if mode == 'apex6pro':
         from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
@@ -149,6 +161,8 @@ def validate_document(value):
         else:
             _, selected = validate_hid(mode, result[mode])
             result[mode]['output_device'] = selected
+            # Inject defaults after splitting a legacy shared Switch profile.
+            result[mode].setdefault('curve', default_curve(mode))
             if mode == 'apex6pro' and 'grip_boost' not in result[mode]:
                 result[mode]['grip_boost'] = default_hid(mode)['grip_boost']
     return result
@@ -207,8 +221,9 @@ class UnifiedSettingsStore:
         self.error = None
         self.migration_error = None
         self.migrated = False
-        self._migration_original = None
-        self._curve_revision_pending = False
+        self._source = None
+        self._backup_pending = False
+        self._hid_defaults_pending = False
         self.backup_path = self.path.with_name(self.path.stem + '.v1.backup.json')
         self.value = default_document()
         try:
@@ -216,15 +231,20 @@ class UnifiedSettingsStore:
                 original = self.path.read_bytes()
                 document = json.loads(original.decode('utf-8'))
                 self.value = validate_document(document)
-                self._curve_revision_pending = 'motor_curve_revision' not in document
+                self._source = original
                 if document['version'] == 1:
-                    self._migration_original = original
+                    self._backup_pending = True
                     self.migrated = True
+                elif 'motor_curve_revision' not in document:
+                    self._backup_pending = True
+                    self.backup_path = curve_backup_path(self.path, original)
+                else:
+                    self._hid_defaults_pending = any('curve' not in document.get(mode, {}) for mode in HID_MODES)
                 return
         except Exception as exc:
             # Metadata lookup can fail before read_text (ACL/unavailable drive).
             # Preserve the current path and report through the same UI boundary.
-            self.error = str(exc)
+            self.error = str(exc) or type(exc).__name__
             return
         if legacy_xinput_path is not None:
             try:
@@ -238,50 +258,39 @@ class UnifiedSettingsStore:
         if self.error:
             raise ValueError('Unreadable unified settings preserved: ' + self.error)
         validated = validate_document(value)
-        if self._migration_original is not None:
-            # An old app/user may have restored the file while this GUI was open.
-            # Do not replace those bytes with a stale migration snapshot.
-            if self.path.read_bytes() != self._migration_original:
-                raise ValueError('Unified v1 source changed since load; reopen before saving')
-            if self.backup_path.exists():
-                if self.backup_path.read_bytes() != self._migration_original:
-                    raise ValueError('Existing unified v1 backup differs; original preserved')
-            else:
-                # Exclusive creation preserves a pre-existing original even if
-                # another app makes a backup at the same time.
-                with self.backup_path.open('xb') as backup:
-                    backup.write(self._migration_original)
-                    backup.flush()
-                    os.fsync(backup.fileno())
-        if (self._migration_original is None and not self._curve_revision_pending
-                and self.path.exists() and validated == self.value):
+        if self._backup_pending:
+            preserve_migration_source(self.path, self._source, self.backup_path)
+        elif not self._hid_defaults_pending and self._source is not None and validated == self.value:
+            check_settings_source(self.path, self._source)
             return
-        atomic_json(self.path, validated, allow_nan=False)
+        self._source = atomic_json(self.path, validated, allow_nan=False, expected_source=self._source)
         self.value = validated
-        self._curve_revision_pending = False
-        self._migration_original = None
+        self._hid_defaults_pending = False
+        self._backup_pending = False
 
 
 def _build_studio_controls(panel, area):
     """One widget definition, with independent variables for each output."""
     s = StudioSettings()
     panel.choice(area, 0, 'Studio 처리 모드', 'mode', tuple(MODES), 'Mix')
+    ttk.Label(area, text=NATIVE_AUDIO_HELP, wraplength=360).grid(
+        row=1, column=0, columnspan=2, sticky='w', pady=(0, 5))
     for row, (label, key, lo, hi, step) in enumerate((
         ('저역통과 (Hz)', 'cutoff', 20, 400, 1), ('Envelope smoothing', 'smooth', 0, 100, 1),
         ('대역 분리 (0=OFF)', 'xover', 0, 200, 1), ('낮은 대역 기여도 (%)', 'low_gain', 0, 100, 1),
         ('높은 대역 기여도 (%)', 'high_gain', 0, 100, 1), ('Gate', 'gate', 0, 100, 1),
         ('Intensity', 'intensity', 0, 200, 1), ('Haptics gain', 'haptics_gain', 1, 2, .1),
-        ('Mix Native 기여도 (%)', 'native_level', 0, 100, 1)), 1):
+        ('Mix Native 기여도 (%)', 'native_level', 0, 100, 1)), 2):
         panel.number(area, row, label, key, lo, hi, getattr(s, key), step)
-    panel.choice(area, 10, '기울기 (dB/oct)', 'slope', ('6', '12', '24'), '24')
-    panel.choice(area, 11, 'AA (1=끔 / 2=약 / 3=강)', 'aa_mode', ('1', '2', '3'), '2')
-    panel.check(area, 12, 'Mix Native 저역통과', 'native_filter', True)
+    panel.choice(area, 11, '기울기 (dB/oct)', 'slope', ('6', '12', '24'), '24')
+    panel.choice(area, 12, 'AA (1=끔 / 2=약 / 3=강)', 'aa_mode', ('1', '2', '3'), '2')
+    panel.check(area, 13, 'Mix Native 저역통과', 'native_filter', True)
     importer = ttk.Button(area, text='Studio 프로필의 오디오 설정 가져오기…', command=panel.import_profile)
-    importer.grid(row=13, column=0, columnspan=2, sticky='w', pady=5)
+    importer.grid(row=14, column=0, columnspan=2, sticky='w', pady=5)
     panel.editable.append((importer, 'normal'))
     panel.studio_reset = ttk.Button(area, text='Audio Haptics 기본값 복원',
                                    command=lambda: _reset_studio(panel))
-    panel.studio_reset.grid(row=14, column=0, columnspan=2, sticky='w')
+    panel.studio_reset.grid(row=15, column=0, columnspan=2, sticky='w')
     panel.editable.append((panel.studio_reset, 'normal'))
 
 
@@ -318,7 +327,7 @@ class XInputSettingsPanel(ttk.Frame):
     check = LegacyXInputUI.check
     import_profile = LegacyXInputUI.import_profile
 
-    def __init__(self, parent, *, on_change=None):
+    def __init__(self, parent, *, on_change=None, diagnostics=default_log, export_valid=None):
         super().__init__(parent, padding=10)
         self.root = self.winfo_toplevel()
         self.variables = {}
@@ -327,9 +336,15 @@ class XInputSettingsPanel(ttk.Frame):
         self.closing = False
         self._on_change = on_change
         self._restoring = False
-        self.status = tk.StringVar(master=self, value='XInput 출력 설정 · 시작할 때 적용됩니다.')
-        ttk.Button(self, text='이상 진동 로그 저장…',
-                   command=lambda: LegacyXInputUI.export_incident(self)).pack(anchor='w')
+        self.status = tk.StringVar(master=self, value='강도 곡선 지수는 실행 중에도 조절할 수 있습니다. 다른 설정은 시작할 때 적용됩니다.')
+        self.incident_export = IncidentExport(self.root, diagnostics, export_valid or (lambda: not self.closing))
+        logs = ttk.Frame(self)
+        logs.pack(anchor='w')
+        ttk.Button(logs, text='최근 60초 로그 저장…', command=self.incident_export.start).pack(side='left')
+        ttk.Button(logs, text='마지막 오류 내보내기…',
+                   command=lambda: self.incident_export.start(last=True)).pack(side='left', padx=4)
+        self.log_status = tk.StringVar(master=self, value='')
+        ttk.Label(logs, textvariable=self.log_status).pack(side='left', padx=4)
         ttk.Label(self, text='XInputLight 출력', font=('맑은 고딕', 13, 'bold')).pack(anchor='w')
         ttk.Label(self, text='캡처·채널·PC 억제는 오디오햅틱 탭의 공통 설정을 사용합니다.\n'
                   'Studio 동글 없이 PC에서 Studio 유래 DSP와 파형을 처리합니다.',
@@ -349,16 +364,18 @@ class XInputSettingsPanel(ttk.Frame):
         m = MotorSettings()
         for row, (label, key, lo, hi, step) in enumerate((
             ('전체 출력 (0~1)', 'master', 0, 1, .05), ('저주파 모터 배율', 'motor_low_gain', 0, 2, .1),
-            ('고주파 모터 배율', 'motor_high_gain', 0, 2, .1), ('강도 곡선 지수', 'curve', .25, 4, .05),
+            ('고주파 모터 배율', 'motor_high_gain', 0, 2, .1),
+            ('강도 곡선 지수', 'curve', CURVE_MIN, CURVE_MAX, CURVE_STEP),
             ('에너지 평활 (ms)', 'energy_ms', 5, 100, 1), ('출력 갱신 (ms)', 'update_ms', 5, 50, 1),
             ('입력 만료 (ms)', 'stale_ms', 50, 1000, 10)), 1):
-            self.number(motor_area, row, label, key, lo, hi, getattr(m, key.replace('motor_', '')), step)
+            widget = self.number(motor_area, row, label, key, lo, hi, getattr(m, key.replace('motor_', '')), step)
+            if key == 'curve':
+                self.curve_spin = widget
         ttk.Label(motor_area, text='모터 변환은 실험 정책이며 실기·체감은 미검증입니다.\n'
                   '두 모터는 오디오 좌우가 아닙니다.\n\n'
                   '게임 기본 진동 입력·혼합과 Flydigi 트리거 출력은\n'
                   '실제 장치 경로가 미구현이므로 여기서 활성화할 수 없습니다.\n'
                   '선행 오프라인 계약·모의 검증은 보존합니다.\n\n'
-                  'Native는 처리 PCM 복제이며 게임 진동 입력이 아닙니다.\n'
                   'Space Station을 자동 종료하거나 제어권을 가져오지 않습니다.',
                   wraplength=390, justify='left').grid(row=8, column=0, columnspan=2, sticky='w', pady=10)
         ttk.Label(self, textvariable=self.status, wraplength=750).pack(anchor='w', pady=6)
@@ -394,10 +411,14 @@ class XInputSettingsPanel(ttk.Frame):
         finally:
             self._restoring = False
 
-    def set_locked(self, locked):
+    def set_locked(self, locked, *, curve_live=False):
         self.engine.busy = bool(locked)
         for widget, state in self.editable:
-            widget.configure(state='disabled' if locked else state)
+            if locked:
+                # Arrows still work while live. Do not submit partial typed numbers.
+                state = 'readonly' if curve_live and widget is self.curve_spin else 'disabled'
+            if str(widget.cget('state'))!=state:
+                widget.configure(state=state)
 
 
 class BridgeSettingsPanel(ttk.Frame):
@@ -434,9 +455,13 @@ class BridgeSettingsPanel(ttk.Frame):
         self.output_choice.pack(anchor='w', pady=(3, 4))
         self.output_choice.bind('<<ComboboxSelected>>', self._select_output_device)
         self.editable.append((self.output_choice, 'readonly'))
-        confirmation = ttk.Checkbutton(output_area, text='이번 시작의 raw 출력 확인',
+        from ui_help import help_icon
+        confirmation_row = ttk.Frame(output_area)
+        confirmation_row.pack(anchor='w')
+        confirmation = ttk.Checkbutton(confirmation_row, text='이번 시작의 raw 출력 확인',
                                        variable=self.manual_raw_confirmed)
-        confirmation.pack(anchor='w')
+        confirmation.pack(side='left')
+        help_icon(confirmation_row,'PC에서 이미 처리한 출력을 보내므로 Bridge DSP를 끄고 haptic 100%를 확인합니다. 시작할 때마다 직접 확인해야 하며 게임 프리셋에도 저장되지 않습니다.')
         self.editable.append((confirmation, 'normal'))
         manual_note = ttk.Label(output_area, text='Bridge DSP OFF · haptic 100%를 확인하고 Companion·mirror·test를 종료하세요.\n'
                                '게임 기본 진동과 다른 Bridge 출력도 중지한 뒤 체크하세요. 이 확인은 자동 검증이 아닙니다.\n'

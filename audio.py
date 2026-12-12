@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pyaudiowpatch as pa
 from core import Controls, Processor, RumbleStateProvider
-from process_audio import ProcessCaptureStream
+from process_audio import ProcessBufferExpired, ProcessCaptureStream
 from channel_mix import ChannelMixer
 from windows_audio import attach_endpoint_ids
 from runtime_guard import RuntimeGuard, DeviceTemporarilyAbsent
@@ -231,7 +231,8 @@ class Engine:
         return bool(active['input'] and active['output'])
     def active_streams(self):
         with self._resource_lock:
-            active=[stream.kwargs for stream in self._owned_streams if not stream.closing]
+            active=[stream.kwargs for stream in self._owned_streams
+                    if not stream.closing and not getattr(stream,'probe',False)]
         return {kind:sum(bool(row.get(kind)) for row in active) for kind in ('input','output')}
     def cleanup_resources(self):
         """Retry retained stream/PortAudio owners only after transport stops."""
@@ -271,13 +272,14 @@ class Engine:
     def _run(self):
         engine=self
         class Stream:
-            def __init__(self,stream,kwargs,host=None):
+            def __init__(self,stream,kwargs,host=None,*,probe=False):
                 self.stream,self.kwargs=stream,kwargs
                 self.host=host
+                self.probe=probe
                 self.closing=False
                 self.closed=False
                 self.channel_mixer=ChannelMixer()
-                if kwargs.get('input'):
+                if kwargs.get('input') and not probe:
                     engine.capture_channels=kwargs['channels']
                     engine._input_resampler.reset()
                 with engine._resource_lock:engine._owned_streams.append(self)
@@ -294,16 +296,24 @@ class Engine:
                         engine.phase='stopping' if engine.stop_event.is_set() else 'reconnecting'
             def __getattr__(self,name): return getattr(self.stream,name)
             def read(self,n,**kwargs):
-                # Only a cancellable wait; read size/data/PortAudio policy unchanged.
                 while True:
-                    if engine.guard.connection=='absent':
+                    engine._check()
+                    if not self.probe and engine.guard.connection=='absent':
                         raise DeviceTemporarilyAbsent('Controller disconnected')
                     available=self.stream.get_read_available()
-                    if available>=n:break
+                    if available>=n:
+                        engine._check()
+                        try:data=self.stream.read(n,**kwargs)
+                        except ProcessBufferExpired:
+                            # The process queue lost an expired prefix since
+                            # polling. Keep its fresh suffix and await new PCM.
+                            if self.stream is not engine.process_stream:raise
+                        else:break
+                    elif self.probe:raise RuntimeError('Capture probe data unavailable')
                     engine._check(); engine.stop_event.wait(.001)
-                engine.capture_queue_ms.append(1000*available/self.kwargs['rate'])
-                engine._check()
-                data=self.stream.read(n,**kwargs)
+                if len(data)!=n*self.kwargs['channels']*2:
+                    raise ValueError('Unexpected capture PCM16 frame count')
+                if not self.probe:engine.capture_queue_ms.append(1000*available/self.kwargs['rate'])
                 controls=engine.controls
                 return self.channel_mixer.process(data,self.kwargs['channels'],self.kwargs['rate'],controls.rear,controls.lfe,controls.limiter,center=controls.center)
             def write(self,data,**kwargs):
@@ -366,15 +376,37 @@ class Engine:
                 if index==-7007:
                     return dict(name='게임 PID '+str(engine.process_pid),defaultSampleRate=48000,maxInputChannels=engine.process_channels)
                 return next((d for d in self.rows if d['index']==index),self.actual.get_device_info_by_index(index))
-            def open(self,**kwargs):
+            def feedback_output(self,row):
+                # The vendor opens the capture stream first. Exclude a renamed
+                # loopback of the intended output even during signal detection.
+                endpoint=row.get('endpoint_id')
+                if not endpoint:return None
+                matches=[d for d in self.rows if d.get('maxOutputChannels',0)>=4
+                         and d.get('endpoint_id')==endpoint]
+                if not matches:return None
+                if engine.output_name is not None:
+                    return next((d for d in matches if d['name']==engine.output_name),None)
+                selected=output_index(self)
+                return next((d for d in matches if d['index']==selected),None)
+            def open(self,*,probe=False,**kwargs):
                 engine._check()
                 if kwargs.get('output'):
                     row=engine.measure_startup('device_confirmation',lambda:engine.guard.before_output(self.rows,engine.output_name))
                     kwargs['output_device_index']=row['index']
                 if kwargs.get('input'):
                     row=self.get_device_info_by_index(kwargs['input_device_index'])
-                    engine.guard.before_input(row,kwargs['channels'],kwargs['rate'])
-                    engine.capture_layout=(0x63f if kwargs['channels']==8 else 0x3f if kwargs['channels']==6 else 3) if engine.process_pid else row.get('channel_mask')
+                    if not engine.process_pid and not row.get('isLoopbackDevice'):
+                        raise RuntimeError('Capture input is not a WASAPI loopback device')
+                    if kwargs['rate']<=0 or kwargs['channels']<=0 or row.get('maxInputChannels',0)<=0:
+                        raise ValueError('Invalid capture sample rate or channel count')
+                    output=self.feedback_output(row)
+                    if probe or output:
+                        engine.guard.before_input(row,kwargs['channels'],kwargs['rate'],
+                                                  probe=probe,prospective_output=output)
+                    else:
+                        engine.guard.before_input(row,kwargs['channels'],kwargs['rate'])
+                    if not probe:
+                        engine.capture_layout=(0x63f if kwargs['channels']==8 else 0x3f if kwargs['channels']==6 else 3) if engine.process_pid else row.get('channel_mask')
                 if engine.process_pid and kwargs.get('input') and kwargs.get('input_device_index')!=-7007:
                     raise RuntimeError('게임 전용에서 장치 전체 캡처로 전환하려는 경로를 차단했습니다')
                 if kwargs.get('input') and kwargs.get('input_device_index')==-7007:
@@ -386,6 +418,8 @@ class Engine:
                     if 'dualsense' in d['name'].lower():
                         raise OSError('자기 출력 재캡처 차단')
                 engine._check()
+                if probe:
+                    return Stream(self.actual.open(**kwargs),kwargs,self,probe=True)
                 s=engine.measure_startup('output_open' if kwargs.get('output') else 'input_open',lambda:self.actual.open(**kwargs))
                 wrapped=Stream(s,kwargs,self)
                 engine.opens.append(dict(kwargs)); engine.opens=engine.opens[-8:]
@@ -431,6 +465,34 @@ class Engine:
                 return output['index'] if output else None
             ns['find_dongle_output']=output_index
             if not self.process_pid:
+                if self.input_name is None and '_peak_of_device' in ns:
+                    # Reuse the original peak thresholds, timeout and selection
+                    # logic. Only its temporary opens use the probe adapter.
+                    peak,scan=ns['_peak_of_device'],ns['find_active_loopback']
+                    def measure_peak(p,index,ms=250):
+                        view=SimpleNamespace(get_device_info_by_index=p.get_device_info_by_index,
+                                             open=lambda **kw:p.open(probe=True,**kw))
+                        result=peak(view,index,ms)
+                        # The legacy probe swallows close errors. Retain its
+                        # owner and stop selection until teardown is confirmed.
+                        with self._resource_lock:
+                            if any(s.probe for s in self._owned_streams):
+                                raise RuntimeError('Capture probe close unconfirmed')
+                        return result
+                    def scan_inputs(p):
+                        # Use the WASAPI snapshot with endpoint metadata. The
+                        # vendor iterates dense offsets, PA.open needs real IDs.
+                        # A recording device may have "loopback" in its name.
+                        # Only the host's render-loopback flag is authoritative.
+                        rows=[d for d in p.rows if d.get('isLoopbackDevice')]
+                        def open_candidate(*,input_device_index,**kw):
+                            return p.open(input_device_index=rows[input_device_index]['index'],**kw)
+                        view=SimpleNamespace(get_device_count=lambda:len(rows),
+                                             get_device_info_by_index=rows.__getitem__,open=open_candidate)
+                        offset,level=scan(view)
+                        return (None if offset is None else rows[offset]['index']),level
+                    ns['_peak_of_device']=measure_peak
+                    ns['find_active_loopback']=scan_inputs
                 original_default=ns['find_default_loopback']
                 def input_index(p,name=None):
                     if self.guard.input:

@@ -2,6 +2,7 @@
 import queue
 import time
 import threading
+from copy import deepcopy
 import tkinter as tk
 from tkinter import ttk
 from localization import LANGUAGE
@@ -9,6 +10,16 @@ from studio_slots import devices, run_device
 from device_read_state import retry as retry_device_read, selected_path
 
 def msg(ko,en): return ko.replace('동글','Pico 2 W') if LANGUAGE=='ko' else en
+
+def validate_studio_preset(value):
+    from device_settings import OPTIONS, encode_settings
+    if (not isinstance(value,dict) or set(value)!={'strengths','options'}
+            or not isinstance(value['strengths'],dict) or not isinstance(value['options'],dict)
+            or set(value['strengths'])-{'gain','intensity','trigger'}
+            or set(value['options'])-set(OPTIONS)
+            or not (value['strengths'] or value['options'])):
+        raise ValueError('Studio 게임 프리셋 형식 오류')
+    encode_settings({**value['strengths'],**value['options']})
 
 class StudioWindow:
     def __init__(self,app,parent=None,auto_read=True,controls_parent=None,profile_parent=None):
@@ -27,7 +38,7 @@ class StudioWindow:
         def note(text,pady=(5,0)):
             label=ttk.Label(box,text=text,wraplength=440,style='Muted.TLabel');label.pack(anchor='w',fill='x',pady=pady);self.wrapped.append(label);return label
         heading=ttk.Frame(box);heading.pack(fill='x',pady=(0,10))
-        ttk.Label(heading,text=msg('03   Studio 동글 설정','03   Studio dongle settings'),font=('Segoe UI',12,'bold')).pack(side='left')
+        ttk.Label(heading,text=msg('Studio 동글 설정','Studio dongle settings'),style='Heading.TLabel').pack(side='left')
         from device_settings_ui import DeviceSettingsWindow
         from ui_help import help_icon
         help_icon(heading,msg('강도는 슬라이더에서 손을 놓으면 현재 장치에 적용됩니다. 프로필 불러오기는 전체 설정을 바꿉니다. PC 게임 프리셋과 Studio 저장 슬롯은 별개입니다.','Sliders apply on release. Loading a profile replaces device settings. PC game presets and Studio slots are separate.'))
@@ -69,13 +80,96 @@ class StudioWindow:
                 apply=ttk.Button(row,command=lambda k=key:self.extra_task(k,True),state='disabled')
                 self.extra[key]=dict(value=value,scale=scale,number=number,read=read,apply=apply,known=False)
             self.bind_strength(scale,key)
-        ttk.Separator(box).pack(fill='x',pady=(18,10))
-        self.settings_dialog=DeviceSettingsWindow(self,parent=box)
+        self.preset_pending=None
+        page=getattr(app,'studio_page',None)
+        if not isinstance(page,ttk.Frame):
+            page=box
+            ttk.Separator(box).pack(fill='x',pady=(18,10))
+        else:
+            ttk.Label(page,text='Studio 출력 설정',style='Heading.TLabel').pack(anchor='w')
+            preset_row=ttk.Frame(page)
+            preset_row.pack(fill='x',pady=(12,8))
+            self.preset_label=ttk.Label(preset_row,text='게임 프리셋에 저장된 Studio 값이 없습니다.',wraplength=435,style='Muted.TLabel')
+            self.preset_label.pack(side='left')
+            self.preset_load=ttk.Button(preset_row,text='화면에 불러오기',command=self.load_staged,state='disabled')
+            self.preset_load.pack(side='left',padx=5)
+            self.preset_clear=ttk.Button(preset_row,text='대기 취소',command=lambda:self.stage_preset(None),state='disabled')
+            self.preset_clear.pack(side='left')
+            help_icon(preset_row,'게임 프리셋은 조회한 강도와 장치 설정만 PC에 보관합니다. 현재 장치와 설정을 읽은 뒤 화면에 불러오세요. 장치 기록은 현재 프로필에 저장에서 따로 확인합니다.')
+            ttk.Separator(page).pack(fill='x',pady=(4,16))
+        self.settings_dialog=DeviceSettingsWindow(self,parent=page)
+        if page is not box:
+            self.preset_alert=ttk.Label(box,foreground='#955111')
+            self.preset_alert.pack(anchor='w')
         self.status=tk.StringVar(value=msg('조회 버튼을 누르세요.','Select Refresh.'))
         self.status_label=note('');self.status_label.configure(textvariable=self.status)
         box.bind('<Configure>',lambda event:[w.configure(wraplength=max(200,event.width-4)) for w in self.wrapped])
         self.win.bind('<Destroy>',self.destroyed,add='+')
         if auto_read:self.startup_id=self.win.after(100,self.initial_read)
+    def preset_snapshot(self):
+        if self.preset_pending is not None:
+            return deepcopy(self.preset_pending)
+        if not self.profile or not self.connected or self.current_path() is None:
+            return None
+        strengths={}
+        if self.intensity_known:strengths['intensity']=round(self.intensity_value.get())
+        for key,entry in self.extra.items():
+            if entry['known']:
+                value=entry['value'].get()
+                strengths[key]=round(value,2) if key=='gain' else round(value)
+        settings=self.settings_dialog
+        options={}
+        if settings.data and settings.data['path']==self.current_path() and settings.data['profile']==self.profile:
+            options=dict(settings.data['values'])
+            options.update(settings.edits())
+        if not strengths and not options:return None
+        result=dict(strengths=strengths,options=options)
+        validate_studio_preset(result)
+        return result
+
+    def stage_preset(self,value):
+        # A game link must never issue writes or replace the verified device snapshot.
+        if value is not None:validate_studio_preset(value)
+        self.cancel_edit()
+        self.preset_pending=deepcopy(value)
+        if not hasattr(self,'preset_load'):return
+        for button in (self.preset_load,self.preset_clear):
+            button.configure(state='normal' if value else 'disabled')
+        labels={'gain':'Gain','intensity':'감도','trigger':'트리거 감소','polling':'폴링',
+                'idle_minutes':'대기(분)','never_disconnect':'해제 방지'}
+        summary='  ·  '.join(f'{labels[k]} {v}' for group in ('strengths','options')
+                            for k,v in value[group].items()) if value else ''
+        self.preset_label.configure(text=summary or '불러오기 대기 중인 Studio 값이 없습니다.')
+        self.preset_alert.configure(text='게임 프리셋의 Studio 값이 대기 중입니다. 출력 설정에서 확인하세요.' if value else '')
+
+    def load_staged(self):
+        values=self.preset_pending
+        settings=self.settings_dialog
+        if not values:return
+        if not settings.ready(True) or not self.connected or not self.profile or self.current_path() is None:
+            self.app.status.set('오디오와 장치 작업을 정지하고 Studio 장치를 읽어 주세요.')
+            return
+        current=self.preset_pending
+        try:
+            self.preset_pending=None
+            read=self.preset_snapshot()
+        finally:
+            self.preset_pending=current
+        if not read or any(set(values[group])-set(read[group]) for group in values):
+            self.app.status.set('장치 연결 확인과 설정 다시 읽기를 마친 뒤 불러오세요.')
+            return
+        self.cancel_edit()
+        for key,value in values['strengths'].items():
+            (self.intensity_value if key=='intensity' else self.extra[key]['value']).set(value)
+        options=values['options']
+        if 'polling' in options:settings.rate.current(options['polling'])
+        if 'idle_minutes' in options:
+            settings.idle_value.set(options['idle_minutes'])
+            settings.minutes.set(str(options['idle_minutes']))
+        if 'never_disconnect' in options:settings.never.set(bool(options['never_disconnect']))
+        self.stage_preset(None)
+        self.app.status.set('Studio 화면에 불러왔습니다. 장치 적용은 설정 확인 후 현재 프로필에 저장을 누르세요.')
+
     def destroyed(self,event):
         if event.widget is not self.win:return
         self.cancelled.set();self.generation+=1

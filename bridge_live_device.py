@@ -188,6 +188,10 @@ class LiveBridgeCaptureEngine(BridgeCaptureEngine):
         self._capture_name = capture_name
         self._input_client = None
 
+    @property
+    def battery_source(self):
+        return getattr(self._transport.observer, 'battery_source', None)
+
     def prepare(self, config, *args, **kwargs):
         with self._state_lock:
             epoch = self._epoch

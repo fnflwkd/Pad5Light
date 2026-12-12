@@ -6,7 +6,7 @@ One wire frame retains the oldest original QPC of its constituent PCM blocks.
 """
 from collections import deque
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 import math
 from numbers import Real
 import queue
@@ -16,24 +16,47 @@ import time
 import numpy as np
 import rumble_diagnostics as diag
 
-from live_gain import GainMailbox
-from studio_pipeline import StudioPipeline
+from live_gain import CurveMailbox, GainMailbox
+from core import Controls
+from studio_pipeline import StudioPipeline, StudioSettings
 from unified_session import BackendState
 from xinput_capture import CaptureSession, SAMPLE_RATE
+
+
+class _FrameQueue(queue.Queue):
+    def diagnostic_head(self):
+        # Capture only the timestamps of the first unsent frame, never its PCM.
+        with self.mutex:
+            if not self.queue:
+                return 0, None, None
+            oldest, ready_at, _ = self.queue[0]
+            return len(self.queue), oldest, ready_at
 
 
 class _ApexWaveformTransport:
     frame_samples = 384  # 8 ms of 48 kHz stereo input per receiver report.
     lookback_reports = 2  # The decimator uses 768 samples preceding this frame.
 
-    def __init__(self, selection, boost_percent, during_identity):
+    def __init__(self, selection, boost_percent, during_identity, *, curve):
         from apex_haptics import ApexGripEncoder, ApexGripTransport
-        self.encoder = ApexGripEncoder(boost_percent)
+        self.encoder = ApexGripEncoder(boost_percent, curve=curve)
+        self.boost_percent = boost_percent
         self.receiver = ApexGripTransport(selection)
         self.during_identity = during_identity
 
     def open(self, cancelled):
         self.receiver.open(cancelled)
+
+    @property
+    def battery_source(self):
+        return self.receiver.battery_source
+
+    @property
+    def curve(self):
+        return self.encoder.curve
+
+    def set_curve(self, value):
+        self.encoder.set_curve(value)
 
     def write_waveform(self, waveform):
         reports = self.encoder.encode(waveform)
@@ -73,6 +96,7 @@ class HidHapticsBackend:
         self._stale = stale_timeout
         self._close_timeout = close_timeout
         self.gains = GainMailbox()
+        self.curves = CurveMailbox()
         self._cancel = threading.Event()
         self._ready = threading.Event()
         self._opened = threading.Event()
@@ -80,6 +104,9 @@ class HidHapticsBackend:
         self._wake = threading.Event()
         self._errors_lock = threading.Lock()
         self._errors = []
+        self._pending_faults = deque()
+        self._incident_started = False
+        self._output_cleanup = None
         self._lifecycle = threading.Lock()
         self._thread = None
         self._retry = None
@@ -89,12 +116,19 @@ class HidHapticsBackend:
         self._queue = None
         self._frame_samples = 0
         self._first_stamp = None
-        self._assembly_deadline = None
         self._deadline = None
         self.skipped_reports = 0
         self._capture_stage = 'setup'
         self._wire_stage = 'setup'
-        self._capture_stats = self._write_stats = (0, None)
+        self._capture_stats = (0, None, None)
+        # Successful waveform returns only. Keep the gap between two returns
+        # separate from the open-ended silence since the last one.
+        self._write_stats = (0, None, None, None, None)
+        self._wire_due = None
+        self._identity_skips = 0
+        self._assembling_oldest = None
+        self._wire_frame = (None, None)
+        self._applied_studio = self.settings.get('studio')
         self._session_started = time.time_ns()
         self._reported_timeouts = set()
 
@@ -102,7 +136,7 @@ class HidHapticsBackend:
         with self._lifecycle:
             if self._thread is not None or self._cancel.is_set() or lease.cancelled.is_set():
                 return False
-            self.gains.lease = lease
+            self.gains.lease = self.curves.lease = lease
             registration = lease.register_cancel_callback(self.request_stop)
             try:
                 self._thread = threading.Thread(target=self._run, args=(lease, registration),
@@ -119,8 +153,15 @@ class HidHapticsBackend:
         self._cancel.set()
         self._wake.set()
 
+    @property
+    def battery_source(self):
+        return getattr(self._transport, 'battery_source', None)
+
     def request_gains(self, intensity, haptics_gain):
         return not self._cancel.is_set() and self.gains.offer(intensity, haptics_gain)
+
+    def request_curve(self, curve):
+        return not self._cancel.is_set() and self.curves.offer(curve)
 
     def snapshot(self):
         ready = self._ready.is_set() and not self._cancel.is_set()
@@ -131,28 +172,124 @@ class HidHapticsBackend:
             message += f' · 출력 지연으로 건너뛴 패킷 {self.skipped_reports}개'
         return BackendState(ready=ready, finished=self._finished.is_set(), error=error, message=message)
 
-    def _record(self, exc, stage='unknown', prefix=''):
+    def _record(self, exc, stage='unknown', prefix='', *, stop_workers=False):
         message = prefix + (str(exc) or type(exc).__name__)
+        with self._errors_lock:
+            if stop_workers:
+                if self._cancel.is_set():
+                    return
+                # The other worker may be about to send a queued waveform.
+                # Latch cancellation before diagnostics can delay this worker.
+                self.request_stop()
+            if message not in self._errors:
+                self._errors.append(message)
+            # Neutral/close may now fail concurrently. Let the first reporter
+            # publish in order, without blocking cleanup on a diagnostic lock.
+            self._pending_faults.append((exc, stage))
+            if len(self._pending_faults) > 1:
+                return
+        while True:
+            try:
+                self._publish_error(exc, stage)
+            except Exception as error:
+                self._diagnostic_error(error)
+            with self._errors_lock:
+                self._pending_faults.popleft()
+                if not self._pending_faults:
+                    return
+                exc, stage = self._pending_faults[0]
+
+    def _diagnostic_error(self, error):
+        # The original fault and outstanding cleanup remain authoritative.
+        message = 'HID 진단 기록 실패: ' + type(error).__name__
         with self._errors_lock:
             if message not in self._errors:
                 self._errors.append(message)
+
+    def _publish_error(self, exc, stage):
         route = self.settings.get('diagnostic_route')
         if route in ('switch_haptics','switch_rotary','apex6pro') and isinstance(exc,Exception):
-            now = time.perf_counter()
-            packets, captured = self._capture_stats
-            writes, written = self._write_stats
-            deadline = self._wait_deadline() if self._wire_stage == 'audio_deadline' else self._deadline
-            fault = dict(session=self._session_started, utc_ms=diag.utc_ms(), stage=stage,
-                         capture_mode=getattr(self.settings.get('capture'), 'mode', None),
-                         capture_stage=self._capture_stage, output_stage=self._wire_stage,
+            now = self._clock()
+            packets, read_return, pcm_stamp = self._capture_stats
+            writes, written, written_pcm, gap, max_gap = self._write_stats
+            assembling = self._assembling_oldest
+            depth, queued_pcm, ready_at = (self._queue.diagnostic_head() if self._queue is not None
+                                           else (None, None, None))
+            wire_stage = self._wire_stage
+            if wire_stage == 'audio_deadline':
+                deadline, source = self._wait_timing(queued_pcm, assembling)
+            else:
+                deadline = self._deadline
+                source = 'wire' if deadline is not None else None
+            wire_oldest, wire_ready = self._wire_frame
+            capture = self.settings.get('capture')
+            device = getattr(self._capture, 'device', None)
+
+            def age_ms(stamp):
+                if isinstance(stamp, bool) or not isinstance(stamp, Real) or not math.isfinite(stamp):
+                    return None
+                return round((now - stamp) * 1000, 1)
+
+            fault = dict(session=self._session_started, generation=getattr(self.gains.lease, 'generation', None),
+                         utc_ms=diag.utc_ms(), monotonic_qpc=now, stage=stage,
+                         capture_mode=getattr(capture, 'mode', None), process_pid=getattr(capture, 'process_pid', None),
+                         device_index=device.get('index') if isinstance(device, dict) else None,
+                         source_rate=getattr(self._capture, 'source_rate', None),
+                         source_channels=getattr(self._capture, 'source_channels', None),
+                         capture_stage=self._capture_stage, output_stage=wire_stage,
+                         deadline_source=source, wire_due_qpc=self._wire_due,
                          deadline_remaining_ms=(None if deadline is None else
-                                                round((deadline-self._clock())*1000,1)),
+                                                round((deadline-now)*1000,1)),
                          exception=diag.describe_error(exc), capture_packets=packets,
-                         last_capture_age_ms=None if captured is None else round((now-captured)*1000,1),
+                         last_capture_age_ms=age_ms(read_return), last_pcm_age_ms=age_ms(pcm_stamp),
+                         assembling_oldest_pcm_qpc=assembling,
+                         assembly_deadline_qpc=(assembling + self._stale if self.track_frame_assembly
+                                                and assembling is not None else None),
+                         wire_deadline_qpc=self._deadline,
+                         wire_oldest_pcm_qpc=wire_oldest, wire_frame_ready_qpc=wire_ready,
+                         queue_oldest_pcm_qpc=queued_pcm, queue_head_ready_qpc=ready_at,
                          completed_writes=writes, skipped_reports=self.skipped_reports,
-                         last_write_age_ms=None if written is None else round((now-written)*1000,1),
-                         expiry_ms=round(self._stale*1000), queue_depth=self._queue.qsize() if self._queue is not None else None)
+                         last_write_qpc=written, last_write_oldest_pcm_qpc=written_pcm,
+                         last_write_interval_ms=None if gap is None else round(gap * 1000, 3),
+                         max_write_interval_ms=None if max_gap is None else round(max_gap * 1000, 3),
+                         last_write_age_ms=age_ms(written), expiry_ms=round(self._stale*1000), queue_depth=depth,
+                         report_period_ms=self._frame_samples * 1000 / SAMPLE_RATE if self._frame_samples else None)
+            if isinstance(self._applied_studio, StudioSettings):
+                fault['studio'] = asdict(self._applied_studio)
+            controls = self.settings.get('controls')
+            if isinstance(controls, Controls):
+                fault['pc_filter'] = asdict(controls)
+            transport = self._transport
+            curve = getattr(transport, 'curve', None)
+            if type(curve) in (float, int) and math.isfinite(curve):
+                fault['active_curve'] = curve
+            if isinstance(transport, _ApexWaveformTransport):
+                fault['apex'] = self._apex_snapshot(transport)
+                fault['grip_boost_percent'] = transport.boost_percent
+            elif route in ('switch_haptics', 'switch_rotary'):
+                fault['neutral_write'] = self._switch_neutral_status(transport)
+            if route == 'switch_rotary':
+                rotary = getattr(transport, 'rotary', None)
+                motor = getattr(rotary, 'motor', None)
+                curve = getattr(getattr(motor, 'settings', None), 'curve', None)
+                fault['active_rotary_curve'] = curve if isinstance(curve, (float, int)) else None
             diag.publish_fault(route, self.settings.get('output_device'), fault)
+            self._publish_cleanup(route, incident_started=True)
+
+    def _switch_neutral_status(self, transport):
+        try:
+            status = getattr(transport, 'neutral_write', None)
+            return status if status in ('not_requested', 'unconfirmed', 'host_write_returned') else None
+        except Exception as exc:
+            self._diagnostic_error(exc)
+            return None
+
+    def _apex_snapshot(self, transport):
+        try:
+            return dict(transport.receiver.diagnostics(), identity_skipped_reports=self._identity_skips)
+        except Exception as exc:
+            self._diagnostic_error(exc)
+            return dict(snapshot_error=type(exc).__name__, identity_skipped_reports=self._identity_skips)
 
     def _check_fresh(self, stamp):
         if (isinstance(stamp, bool) or not isinstance(stamp, Real) or
@@ -164,14 +301,40 @@ class HidHapticsBackend:
         # including after its own encoding and handshake/pacing waits.
         return self._cancel.is_set() or (self._deadline is not None and self._clock() >= self._deadline)
 
-    def _wait_deadline(self):
-        if self._assembly_deadline is not None:
-            return self._assembly_deadline
+    def _validate_frame(self, oldest, ready_at):
+        # The queue may already point at a newer frame if this one expires
+        # between the wait check and dequeue. Report the frame actually tested.
+        self._wire_stage = 'frame_validation'
+        self._wire_frame = (oldest, ready_at)
+        self._deadline = oldest + self._stale
+        self._check_fresh(oldest)
+
+    @property
+    def _assembly_deadline(self):
+        partial = self._assembling_oldest
+        return partial + self._stale if self.track_frame_assembly and partial is not None else None
+
+    def _wait_timing(self, queued_pcm, assembling_oldest):
+        # Switch input stamps never go backwards. A waiting report expires
+        # before (or with) any later partial frame, even during wire pacing.
+        if self.track_frame_assembly:
+            if queued_pcm is not None:
+                return queued_pcm + self._stale, 'queue_head'
+            if assembling_oldest is not None:
+                return assembling_oldest + self._stale, 'assembly'
         if self._deadline is not None:
-            return self._deadline
+            return self._deadline, 'wire'
         if self._first_stamp is not None:
-            return self._first_stamp + self._stale
-        return None
+            return self._first_stamp + self._stale, 'first_pcm'
+        return None, None
+
+    def _wait_deadline(self):
+        # The producer publishes the complete frame before clearing its
+        # partial stamp. Read in the opposite order to avoid missing both.
+        partial = self._assembling_oldest
+        head = (self._queue.diagnostic_head()[1]
+                if self.track_frame_assembly and self._queue is not None else None)
+        return self._wait_timing(head, partial)[0]
 
     def _discard_if_continuous(self):
         return False
@@ -206,8 +369,7 @@ class HidHapticsBackend:
                 self._ready.set()
                 self._produce(pipeline)
         except Exception as exc:
-            if not self._cancel.is_set():
-                self._record(exc, self._capture_stage)
+            self._record(exc, self._capture_stage, stop_workers=True)
         finally:
             self.request_stop()
             if writer is not None:
@@ -229,7 +391,7 @@ class HidHapticsBackend:
                 self._cancel.wait(.002)
                 continue
             stamp = packet.captured_at
-            self._capture_stats = (self._capture_stats[0]+1, time.perf_counter())
+            self._capture_stats = (self._capture_stats[0]+1, self._clock(), stamp)
             self._capture_stage = 'input_validation'
             self._check_fresh(stamp)
             if previous is not None and stamp < previous:
@@ -245,6 +407,7 @@ class HidHapticsBackend:
             pending = self.gains.take()
             if pending is not None:
                 pipeline.studio = replace(pipeline.studio, intensity=pending[0], haptics_gain=pending[1])
+                self._applied_studio = pipeline.studio
             self._capture_stage = 'studio_processing'
             waveform = pipeline.process(pcm).waveform
             if self._cancel.is_set():
@@ -256,15 +419,14 @@ class HidHapticsBackend:
             offset = 0
             while offset < len(waveform):
                 if used == 0:
+                    # Keep continuity against the previous frame's first PCM
+                    # even while the writer moves it from queue to transport.
+                    if (self.track_frame_assembly and oldest is not None and
+                            self._clock() >= oldest + self._stale):
+                        raise RuntimeError('HID haptics audio input expired')
                     oldest = stamp
+                    self._assembling_oldest = oldest
                     if self.track_frame_assembly:
-                        # Switch needs four typical PCM packets per report. A
-                        # new frame started in time may finish after the last
-                        # transmitted frame expires. More fragments of the
-                        # same frame never extend its oldest PCM deadline.
-                        if self._clock() >= self._wait_deadline():
-                            raise RuntimeError('HID haptics audio input expired')
-                        self._assembly_deadline = oldest + self._stale
                         self._wake.set()
                 count = min(len(waveform) - offset, len(frame) - used)
                 frame[used:used + count] = waveform[offset:offset + count]
@@ -272,10 +434,14 @@ class HidHapticsBackend:
                 used += count
                 if used == len(frame):
                     self._capture_stage = 'enqueue'
+                    ready_at = self._clock()
+                    if self.track_frame_assembly and ready_at >= oldest + self._stale:
+                        raise RuntimeError('HID haptics audio input expired')
                     try:
-                        self._queue.put_nowait((oldest, self._clock(), frame))
+                        self._queue.put_nowait((oldest, ready_at, frame))
                     except queue.Full:
                         raise RuntimeError('HID audio output queue overrun') from None
+                    self._assembling_oldest = None
                     self._wake.set()
                     frame = np.empty_like(frame)
                     used = 0
@@ -292,7 +458,7 @@ class HidHapticsBackend:
             history = deque(maxlen=getattr(self._transport, 'lookback_reports', 0))
             period = frames / SAMPLE_RATE
             prepare_next = getattr(self._transport, 'prepare_next_write', None)
-            self._queue = queue.Queue(maxsize=math.ceil(self._stale / period))
+            self._queue = _FrameQueue(maxsize=math.ceil(self._stale / period))
             # Two complete reports absorb normal capture/OS batching. Once the
             # queue exceeds this or 40 ms, trim whole unsent reports to stay
             # aligned with live audio. A hard overrun or actual expiry stops.
@@ -303,7 +469,6 @@ class HidHapticsBackend:
             self._wire_stage = 'device_open'
             self._transport.open(self._wire_cancelled)
             self._opened.set()
-            due = None
             while not self._cancel.is_set():
                 self._wire_stage = 'audio_deadline'
                 self._wake.clear()
@@ -318,12 +483,13 @@ class HidHapticsBackend:
                     if self._deadline is not None and self._discard_if_continuous():
                         self._transport.reset_encoder()
                         history.clear()
-                        due = None
+                        self._wire_due = None
                         continue
                     raise RuntimeError('HID haptics audio input expired')
                 if self._queue.empty():
                     self._wake.wait(None if deadline is None else max(0., deadline - now))
                     continue
+                due = self._wire_due
                 if due is not None and now < due:
                     # Python's Windows sleep uses a high-resolution timer.
                     # Bound cancellation latency while pacing queued reports.
@@ -335,7 +501,7 @@ class HidHapticsBackend:
                         prefer_current and now - ready_at >= period and not self._queue.empty()):
                     # A newer complete ERM frame can describe silence after a
                     # hit. Do not start an entire 40-ms buzz one period late.
-                    self._check_fresh(stamp)
+                    self._validate_frame(stamp, ready_at)
                     skipped += 1
                     stamp, ready_at, waveform = self._queue.get_nowait()
                 if skipped:
@@ -345,33 +511,45 @@ class HidHapticsBackend:
                     if reset is not None:
                         reset()
                 oldest = history[0] if history else stamp
-                self._check_fresh(oldest)
-                self._deadline = oldest + self._stale
+                self._validate_frame(oldest, ready_at)
                 if self._cancel.is_set():
                     break
+                # Only this writer owns encoder history. Apply to one complete
+                # report, keeping the original PCM and FIR deadline.
+                curve = self.curves.take()
+                if curve is not None:
+                    self._wire_stage = 'curve_update'
+                    self._transport.set_curve(curve)
+                    if self._cancel.is_set():
+                        break
+                    self._check_fresh(oldest)
                 self._wire_stage = 'device_write'
                 if self._transport.write_waveform(waveform) is False:
                     # APEX identity check completed in place of this report.
                     self.skipped_reports += 1
+                    self._identity_skips += 1
                     self._transport.reset_encoder()
                     history.clear()
-                    due = None
+                    self._wire_due = None
                     continue
-                self._write_stats = (self._write_stats[0]+1, time.perf_counter())
+                writes, previous, _, _, longest = self._write_stats
+                returned = self._clock()
+                gap = None if previous is None else returned - previous
+                self._write_stats = (writes + 1, returned, oldest, gap,
+                                     gap if longest is None else max(longest, gap))
                 history.append(stamp)
                 if prepare_next is not None and prepare_next(period):
                     self._transport.reset_encoder()
                     history.clear()
-                    due = None
+                    self._wire_due = None
                     continue
                 # Anchor to the sample clock across sub-ms scheduling jitter.
                 # After a long stall rebase; never drain the backlog in a burst.
                 nominal = (now if due is None else due) + period
                 completed = self._clock()
-                due = max(nominal, completed + period - min(.001, period * .1))
+                self._wire_due = max(nominal, completed + period - min(.001, period * .1))
         except Exception as exc:
-            if not self._cancel.is_set():
-                self._record(exc, self._wire_stage)
+            self._record(exc, self._wire_stage, stop_workers=True)
         finally:
             self.request_stop()
             self._opened.set()
@@ -383,6 +561,14 @@ class HidHapticsBackend:
                 stage = 'neutral'
                 if self._transport.neutral() is False:
                     raise OSError('neutral command unconfirmed')
+                route = self.settings.get('diagnostic_route')
+                cleanup = None
+                # The first fault may be a timeout *during* close. Snapshot
+                # before releasing the receiver, even on a normal Stop.
+                if route == 'apex6pro' and isinstance(self._transport, _ApexWaveformTransport):
+                    cleanup = dict(apex=self._apex_snapshot(self._transport))
+                elif route in ('switch_haptics', 'switch_rotary'):
+                    cleanup = dict(neutral_write=self._switch_neutral_status(self._transport))
                 stage = 'device_close'
                 if self._transport.close() is False:
                     raise OSError('handle close unconfirmed')
@@ -390,6 +576,27 @@ class HidHapticsBackend:
                 self._record(exc,stage,'HID 출력 정리 실패: ')
             else:
                 self._transport = None
+                if cleanup is not None:
+                    try:
+                        cleanup.update(stage='cleanup_result', session=self._session_started,
+                                       generation=getattr(self.gains.lease, 'generation', None),
+                                       utc_ms=diag.utc_ms(), monotonic_qpc=self._clock(), handle_closed=True)
+                        self._publish_cleanup(route, completed=cleanup)
+                    except Exception as exc:
+                        self._diagnostic_error(exc)
+
+    def _publish_cleanup(self, route, *, incident_started=False, completed=None):
+        # Capture close and close timeout can also race the output worker.
+        # Publish at most once, after the first error entered the fault queue.
+        with self._errors_lock:
+            if incident_started:
+                self._incident_started = True
+            if completed is not None:
+                self._output_cleanup = completed
+            if not self._incident_started or self._output_cleanup is None:
+                return
+            cleanup, self._output_cleanup = self._output_cleanup, None
+        diag.publish_fault(route, self.settings.get('output_device'), cleanup)
 
     def _clean_capture(self):
         if self._capture is not None:
@@ -439,7 +646,10 @@ class SwitchHapticsBackend(HidHapticsBackend):
 
     def make_transport(self, target):
         from switch_haptics import make_transport
-        return make_transport(target, self.settings.get('motor_mode', 'linear'))
+        mode = self.settings.get('motor_mode', 'linear')
+        if 'curve' not in self.settings:
+            return make_transport(target, mode)
+        return make_transport(target, mode, curve=self.settings['curve'])
 
 
 class Apex6ProBackend(HidHapticsBackend):
@@ -454,6 +664,8 @@ class Apex6ProBackend(HidHapticsBackend):
                 raise RuntimeError('HID haptics audio input expired')
             self._deadline = stamp + self._stale
             self.skipped_reports += 1
+            if self._wire_stage == 'device_identity':
+                self._identity_skips += 1
         return not self._wire_cancelled()
 
     def _during_identity(self):
@@ -463,5 +675,6 @@ class Apex6ProBackend(HidHapticsBackend):
 
     def make_transport(self, target):
         from apex_haptics import DEFAULT_GRIP_BOOST
+        from xinput_pipeline import WAVEFORM_CURVE_DEFAULT
         return _ApexWaveformTransport(target, self.settings.get('grip_boost', DEFAULT_GRIP_BOOST),
-                                      self._during_identity)
+                                      self._during_identity, curve=self.settings.get('curve', WAVEFORM_CURVE_DEFAULT))

@@ -31,7 +31,7 @@ def local_path(root, name):
 def runtime_sources():
     paths = [p for p in ROOT.glob('*.py') if not p.name.startswith('test_')]
     paths += list((ROOT / 'native').glob('*.cs'))
-    paths += [ROOT / 'native/studio_runtime.cpp', ROOT / 'vendor/ds5audio_original.py']
+    paths += [ROOT / 'native/studio_runtime.cpp', ROOT / 'native/rumble_probe.c', ROOT / 'vendor/ds5audio_original.py']
     return sorted(paths)
 
 
@@ -44,7 +44,7 @@ def create_snapshot(path):
     snapshot = dict(schema=1, captured_utc=datetime.now(timezone.utc).isoformat(), python=sys.version,
                     sources={p.relative_to(ROOT).as_posix(): digest(p) for p in runtime_sources()},
                     binaries={name: digest(ROOT / name) for name in
-                              ('build/native/studio_runtime.dll', 'ProcessCapture.exe')},
+                              ('build/native/studio_runtime.dll', 'build/native/RumbleProbe.exe', 'ProcessCapture.exe')},
                     dependencies={name: version(name) for name in PACKAGES}, native_build=native)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +79,7 @@ def record_build(folder):
     validate_inputs(snapshot)
     checks = {
         '_internal/native/studio_runtime.dll': snapshot['binaries']['build/native/studio_runtime.dll'],
+        '_internal/native/RumbleProbe.exe': snapshot['binaries']['build/native/RumbleProbe.exe'],
         '_internal/ProcessCapture.exe': snapshot['binaries']['ProcessCapture.exe'],
         '_internal/vendor/ds5audio_original.py': snapshot['sources']['vendor/ds5audio_original.py'],
     }

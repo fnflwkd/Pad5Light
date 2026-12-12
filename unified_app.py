@@ -15,23 +15,34 @@ from app import App, AUTO, CHANNELS, LIMITERS, BG, MUTED, ACCENT, tr
 from audio import InstanceLock
 from core import Controls
 from process_list import process_identity
+from rumble_diagnostics import FaultWriter
+from xinput_diagnostics import XInputDiagnostics
 from unified_desktop import DesktopResources
+from shutdown_cleanup import ShutdownTrace, shutdown_phase
 from unified_session import UnifiedSession
-from unified_settings import UnifiedSettingsStore, XInputSettingsPanel, BridgeSettingsPanel
+from unified_settings import UnifiedSettingsStore, XInputSettingsPanel, BridgeSettingsPanel, default_curve
+from xinput_pipeline import CURVE_MIN, CURVE_MAX, CURVE_STEP, validate_curve
 from hid_haptics_settings import HidHapticsSettingsPanel
 from unified_routes import (HID_MODES, ROUTES, SWITCH_BT_GUIDE, XINPUT_BT_GUIDE,
                             external_owner, stop_auxiliary_for_transition)
 
 LABELS = {key: route.label for key, route in ROUTES.items()}
+CURVE_MODES = ('xinputlight', *HID_MODES)
 PHASES = {'stopped': '정지', 'starting': '준비 중', 'running': '실행 중',
           'stopping': '종료 중', 'cleanup_failed': '정리 미완료', 'error': '오류로 정지'}
 
 
+from pad_layout import Dashboard, CurvePlot, CARD, BORDER, show
+from ui_help import help_icon
+
+
 class UnifiedApp(App):
+    dashboard = True
     app_icon = 'pad5/pad5light.ico'
     def __init__(self, root, *, settings_dir=None, coordinator=None, enumerate_devices=True, auto_tasks=True):
         self._integrated_ready = False
         self._close_requested = False
+        self._shutdown_output_stopped = False
         self.rumble_window = None
         self._poll_id = None
         self._status_key = None
@@ -39,46 +50,22 @@ class UnifiedApp(App):
         directory = Path(settings_dir) if settings_dir is not None else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'DS5Light'
         legacy = None if settings_dir is not None else directory.parent / 'XInputLight' / 'settings.json'
         self.output_store = UnifiedSettingsStore(directory / 'unified_settings.json', legacy)
-        self.coordinator = coordinator or UnifiedSession(selected=self.output_store.value['selected_output'])
+        self.fault_writer = FaultWriter(directory)
+        self.xinput_log = XInputDiagnostics(directory, app='Pad5Light')
+        self.coordinator = coordinator or UnifiedSession(selected=self.output_store.value['selected_output'],
+                                                         xinput_diagnostics=self.xinput_log)
         # Startup only restores UI. Studio device discovery remains available
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.4 Beta · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
-        # Spinboxes do not inherit TEntry's dark field on the clam theme.
-        # Set both sides of the contrast pair, including locked controls.
-        style = ttk.Style(root)
-        style.configure('TSpinbox', fieldbackground='#18212e', foreground='#eef2f7',
-                        background='#293546', arrowcolor='#c5d0df', insertcolor='#eef2f7', padding=(4, 0))
-        style.map('TSpinbox', fieldbackground=[('disabled', '#27303c'), ('readonly', '#18212e')],
-                  foreground=[('disabled', '#aebacc'), ('readonly', '#eef2f7')])
+        root.title('Pad5Light 1.4.5 · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
         self.start_button.pack_forget()
         self.stop_button.pack_forget()
-        self.transport = ttk.Frame(root, padding=(10, 4))
-        self.transport.pack(side='top', fill='x', before=self.viewport.frame)
-        row = ttk.Frame(self.transport)
-        row.pack(fill='x')
-        ttk.Button(row, text='출력 선택 도움말', command=self.show_output_guide).pack(side='left', padx=(0, 8))
-        self.output_choice = ttk.Combobox(row, values=list(LABELS.values()), state='readonly', width=28)
-        self.output_choice.set(LABELS[self.coordinator.snapshot().selected])
-        self.output_choice.pack(side='left')
-        self.output_choice.bind('<<ComboboxSelected>>', self.select_output)
-        # Separate the action row so high-DPI text cannot squeeze Stop to 1px.
-        actions = ttk.Frame(self.transport)
-        actions.pack(fill='x', pady=(5, 0))
-        self.start_button = ttk.Button(actions, text='시작', command=self.start, style='Accent.TButton')
-        self.start_button.pack(side='right', padx=(5, 0))
-        self.stop_button = ttk.Button(actions, text='전체 정지', command=self.stop)
-        self.stop_button.pack(side='right', padx=(5, 0))
-        self.actual = tk.StringVar(master=root, value='활성 출력 없음 · 정지')
-        self.actual_label = ttk.Label(row, textvariable=self.actual)
-        self.actual_label.pack(side='left', fill='x', expand=True, padx=(12, 0))
-        self.transport_message = tk.StringVar(master=root)
-        self.status.trace_add('write', self._transport_message)
-        self.transport_status = ttk.Label(actions, textvariable=self.transport_message, style='Muted.TLabel', wraplength=600)
-        self.transport_status.pack(side='left', fill='x', expand=True)
-        self.transport.bind('<Configure>', self._size_transport)
-        self.xinput_panel = XInputSettingsPanel(self.tabs, on_change=self.schedule_session)
+        self.studio_window.device.configure(width=23)
+        self.studio_window.choice.configure(width=15)
+        self.studio_window.loaded_label.configure(wraplength=770)
+        self.xinput_panel = XInputSettingsPanel(self.tabs, on_change=self.schedule_session,
+            diagnostics=self.xinput_log, export_valid=lambda: not self.closing and not self._close_requested)
         self.xinput_panel.restore(self.output_store.value['xinput'])
         self.tabs.add(self.xinput_panel, text='XInput 출력 설정')
         self.bridge_panel = BridgeSettingsPanel(self.tabs, on_change=self.schedule_session)
@@ -96,27 +83,71 @@ class UnifiedApp(App):
             self.hid_panels[mode] = panel
         self.output_panels = {'xinputlight': self.xinput_panel, 'ds5bridgelight': self.bridge_panel,
                               **self.hid_panels}
-        self.quick_card = ttk.Frame(self.studio_card.master, padding=15)
-        ttk.Label(self.quick_card, text='03   출력 강도', font=('맑은 고딕', 12, 'bold')).pack(anchor='w')
+        self.quick_card = tk.Frame(self.studio_card.master, bg=CARD, padx=17, pady=13,
+                                   highlightthickness=1, highlightbackground=BORDER)
+        self.quick_left = left = ttk.Frame(self.quick_card)
+        left.pack(side='left', fill='both', expand=True)
+        self.plot = CurvePlot(self.quick_card)
+        title = ttk.Frame(left)
+        title.pack(fill='x')
+        ttk.Label(title, text='출력 강도', style='Heading.TLabel').pack(side='left')
+        help_icon(title, 'Gain은 전체 배율이며 Intensity는 오디오햅틱의 감도입니다. 두 값은 PC 억제와 독립적입니다. 각 출력에 저장되며 현재 실행 중인 모드에서 바로 조절할 수 있습니다.')
         self.quick_values, self.quick_scales, self.quick_labels = {}, {}, {}
         for key, title, lo, hi in (('haptics_gain', '햅틱 전체 강도 (Gain)', 1, 2),
                                     ('intensity', '오디오햅틱 감도 (Intensity)', 0, 200)):
-            ttk.Label(self.quick_card, text=title).pack(anchor='w', pady=(12, 3))
-            line = ttk.Frame(self.quick_card); line.pack(fill='x')
+            ttk.Label(left, text=title,style='Sub.TLabel').pack(anchor='w', pady=(12, 3))
+            line = ttk.Frame(left); line.pack(fill='x')
             value = self.quick_values[key] = tk.DoubleVar(master=root, value=lo)
             scale = self.quick_scales[key] = ttk.Scale(line, from_=lo, to=hi, variable=value,
                                                       command=lambda v, k=key: self._quick_changed(k, v))
-            scale.pack(side='left', fill='x', expand=True)
+            scale.pack(side='left', fill='x')
             label = self.quick_labels[key] = ttk.Label(line, width=7, anchor='e')
-            label.pack(side='right', padx=(8, 0))
-        ttk.Label(self.quick_card, text='출력별로 보존 · 실행 중 실시간 반영\nPC 억제 강도와 별개입니다.',
-                  style='Muted.TLabel').pack(anchor='w', pady=(10, 0))
+            label.pack(side='left', padx=(8, 0))
+        self.curve_row = ttk.Frame(left)
+        heading = ttk.Frame(self.curve_row)
+        heading.pack(fill='x')
+        ttk.Label(heading, text='강도 곡선 지수',style='Sub.TLabel').pack(side='left')
+        help_icon(heading, '입력 강도를 곡선 지수만큼 거듭제곱합니다. 1보다 작으면 약한 진동이 강조되고 1보다 크면 약해집니다. 그래프는 변환 예시이며 실측값이 아닙니다. 방향키로 0.05씩 조절하세요.')
+        self.curve_reset = ttk.Button(heading, command=self._reset_curve)
+        self.curve_reset.pack(side='right')
+        self.curve_reset.bind('<ButtonPress-1>', self._curve_press)
+        self.curve_reset.bind('<ButtonRelease-1>', self._curve_release)
+        line = ttk.Frame(self.curve_row)
+        line.pack(fill='x', pady=(3, 0))
+        value = self.quick_values['curve'] = tk.DoubleVar(master=root)
+        scale = self.quick_scales['curve'] = ttk.Scale(
+            line, from_=CURVE_MIN, to=CURVE_MAX, variable=value,
+            command=lambda v: self._quick_changed('curve', v))
+        scale.pack(side='left', fill='x')
+        self._curve_press_target = None
+        scale.bind('<ButtonPress>', self._curve_press)
+        scale.bind('<ButtonRelease>', self._curve_release)
+        for key, direction in (('Left', -1), ('Down', -1), ('Right', 1), ('Up', 1)):
+            scale.bind(f'<{key}>', lambda event, step=direction: self._step_curve(step))
+        self.quick_labels['curve'] = ttk.Label(line, width=7, anchor='e')
+        self.quick_labels['curve'].pack(side='left', padx=(8, 0))
+        ttk.Label(self.curve_row, text='지수를 낮추면 약한 입력이 더 강조됩니다.',
+                  style='Muted.TLabel', wraplength=380).pack(anchor='w', pady=(3, 0))
+        self._accepted_curves = {}
+        for mode in CURVE_MODES:
+            panel = self.output_panels[mode]
+            var = panel.variables['curve']
+            self._accepted_curves[mode] = float(var.get())
+            var.trace_add('write', lambda *_, route=mode: self._curve_edited(route))
+            panel.curve_spin.bind('<ButtonPress-1>', self._curve_press)
+            panel.curve_spin.bind('<ButtonRelease-1>', self._curve_release)
+            panel.curve_spin.bind('<FocusOut>', lambda event, route=mode: self._finish_curve_edit(route))
+            panel.curve_spin.bind('<Return>', lambda event, route=mode: self._finish_curve_edit(route))
+        self.quick_hint = ttk.Label(left, text='출력별로 저장 · 실행 중 조절 가능',
+                                    style='Muted.TLabel')
+        self.quick_hint.pack(anchor='w', pady=(10, 0))
         self.xinput_note = ttk.Label(self.quick_card, text=ROUTES['xinputlight'].note,
                                     wraplength=390)
-        self.xinput_note.pack(anchor='w', pady=(12, 0))
-        self.hid_settings_button = ttk.Button(self.quick_card, text='장치 선택 및 출력 설정',
+        self.output_hint = ttk.Label(self.quick_card,style='Muted.TLabel',wraplength=300,justify='left')
+        self.hid_settings_button = ttk.Button(left, text='장치 선택 및 출력 설정',
                                               command=self.show_hid_settings)
         self.resources = DesktopResources(self)
+        self.layout = Dashboard(self)
         self._integrated_ready = True
         self.status.set('정지 · 시작을 눌러 실행하세요. 출력 선택과 실제 실행 상태는 별개입니다.')
         if self.session.error:
@@ -134,7 +165,7 @@ class UnifiedApp(App):
         # Keep a shorter initial window; the existing viewport scrolls the
         # detailed controls while transport/Stop remain fixed above it.
         from ui_viewport import fit
-        fit(root, 1120, 900)
+        fit(root, 1120, 840)
         if auto_tasks:
             self._poll_id = root.after(50, self.poll_output)
 
@@ -150,21 +181,116 @@ class UnifiedApp(App):
 
     def _transport_message(self, *_args):
         text = self.status.get().replace('\n', ' · ')
-        self.transport_message.set(text[:110] + ('… 아래 상태에 상세 표시' if len(text) > 110 else ''))
+        limit = 50 if self.root.winfo_width()<960 else 90
+        shown = text[:limit] + ('… 진단 및 로그에서 상세 확인' if len(text)>limit else '')
+        if self.transport_message.get()!=shown:
+            self.transport_message.set(shown)
 
-    def _size_transport(self, event):
-        self.transport_status.configure(wraplength=max(100, event.width - 260))
-        self.actual_label.configure(wraplength=max(100, event.width - 390))
+    def _quick_locked(self, state):
+        return (state.owner_mode not in (None, state.selected)
+                or state.phase in ('starting', 'stopping', 'cleanup_failed')
+                or self.resources.pending or bool(self.resources.error)
+                or self.hid_discovery_pending() or bool(self.hid_discovery_error())
+                or self._close_requested or self.closing)
+
+    def _step_curve(self, direction):
+        value = self.quick_values['curve'].get() + direction * CURVE_STEP
+        self._quick_changed('curve', min(CURVE_MAX, max(CURVE_MIN, value)))
+        return 'break'
+
+    def _curve_press(self, event):
+        state = self.coordinator.snapshot()
+        if self._quick_locked(state):
+            return 'break'
+        widget = event.widget
+        if widget is self.quick_scales['curve'] and event.num == 1:
+            # The default TScale trough increment is 1.0, twenty curve steps.
+            if str(widget.identify(event.x, event.y)).endswith(('track', 'trough')):
+                return self._step_curve(1 if widget.get(event.x, event.y) > widget.get() else -1)
+        self._curve_press_target = (state.selected, state.generation)
+
+    def _curve_release(self, _event):
+        self._curve_press_target = None
+
+    def _retire_curve_press(self, state):
+        # A held spin arrow schedules Tcl repeats. A slider drag also survives
+        # tab changes. End both via the normal ttk release binding before a
+        # different owner can receive them as fresh requests.
+        if self._curve_press_target is not None and (
+                self._curve_press_target != (state.selected, state.generation) or self._quick_locked(state)):
+            self.curve_reset.state(['!pressed'])
+            self.quick_scales['curve'].event_generate('<ButtonRelease-1>')
+            self._curve_press_target = None
+            return True
+        return False
+
+    def _reset_curve(self):
+        mode = self.coordinator.snapshot().selected
+        if mode in CURVE_MODES:
+            self._quick_changed('curve', default_curve(mode))
+
+    def _curve_edited(self, mode):
+        # This StringVar is shared by both editors and is the only saved/launch
+        # value. The slider mirrors it without rounding existing custom values.
+        panel = self.output_panels[mode]
+        var = panel.variables['curve']
+        state = self.coordinator.snapshot()
+        previous = self._accepted_curves[mode]
+        if panel._restoring:
+            self._accepted_curves[mode] = float(var.get())
+        elif self._retire_curve_press(state) or state.selected != mode or self._quick_locked(state):
+            var.set(previous)
+        else:
+            try:
+                curve = validate_curve(float(var.get()))
+            except ValueError:
+                # Allow incomplete text while typing in the stopped editor.
+                if state.active == mode:
+                    var.set(previous)
+                    self._sync_quick()
+                else:
+                    self.quick_labels['curve'].configure(text='—')
+                return
+            if state.active == mode and curve != previous:
+                try:
+                    accepted = self.coordinator.request_curve(mode, state.generation, curve)
+                except (ValueError, RuntimeError):
+                    accepted = False
+                if not accepted:
+                    var.set(previous)
+                    self.status.set('강도 곡선 변경 요청이 거절되어 이전 값을 유지합니다.')
+                    self._sync_quick()
+                    return
+            self._accepted_curves[mode] = curve
+        if mode == state.selected:
+            self._sync_quick()
+
+    def _finish_curve_edit(self, mode):
+        var = self.output_panels[mode].variables['curve']
+        try:
+            validate_curve(float(var.get()))
+        except ValueError:
+            var.set(self._accepted_curves[mode])
+            self.status.set('강도 곡선 지수는 0.25~4.0입니다. 이전 값을 유지합니다.')
 
     def _quick_changed(self, key, value):
         if not self._integrated_ready:
             return
         state = self.coordinator.snapshot()
-        if (state.selected == 'ds5light' or state.owner_mode not in (None, state.selected)
-                or state.phase in ('starting', 'stopping', 'cleanup_failed')
-                or self.resources.pending or self.resources.error or self._close_requested):
+        if state.selected == 'ds5light' or self._quick_locked(state) or (
+                key == 'curve' and self._retire_curve_press(state)):
+            self._sync_quick()
             return
         panel = self.output_panels[state.selected]
+        if key == 'curve':
+            if state.selected in CURVE_MODES:
+                try:
+                    curve = validate_curve(float(value) if isinstance(value, str) else value)
+                except ValueError:
+                    self._sync_quick()
+                    return
+                panel.variables[key].set(round(round(curve / CURVE_STEP) * CURVE_STEP, 2))
+            return
         changed = round(float(value), 2) if key == 'haptics_gain' else round(float(value))
         if state.active == state.selected:
             try:
@@ -179,20 +305,31 @@ class UnifiedApp(App):
 
     def _sync_quick(self):
         state = self.coordinator.snapshot()
+        self._retire_curve_press(state)
         if state.selected == 'ds5light':
             return
         panel = self.output_panels[state.selected]
-        locked = (state.owner_mode not in (None, state.selected) or state.phase in ('starting', 'stopping', 'cleanup_failed')
-                  or self.resources.pending or bool(self.resources.error) or self._close_requested)
+        locked = self._quick_locked(state)
         for key, value in self.quick_values.items():
+            if key == 'curve':
+                if state.selected not in CURVE_MODES:
+                    continue
+                show(self.curve_reset,state='disabled' if locked else 'normal')
             try:
                 current = float(panel.variables[key].get())
+                if key == 'curve':
+                    validate_curve(current)
             except (ValueError, tk.TclError):
                 self.quick_labels[key].configure(text='—')
             else:
-                value.set(current)
-                self.quick_labels[key].configure(text=f'{current * 100 if key == "haptics_gain" else current:.0f}%')
-            self.quick_scales[key].configure(state='disabled' if locked else 'normal')
+                if value.get()!=current:value.set(current)
+                if key == 'curve':
+                    self.plot.update_curve(current)
+                    text = f'{current:.2f}' if current == round(current, 2) else f'{current:.6g}'
+                else:
+                    text = f'{current * 100 if key == "haptics_gain" else current:.0f}%'
+                show(self.quick_labels[key],text=text)
+            show(self.quick_scales[key],state='disabled' if locked else 'normal')
 
     def output_recovery_reason(self):
         """Explicit DS5 recovery may repair retained auxiliary cleanup errors."""
@@ -273,6 +410,16 @@ class UnifiedApp(App):
                 self.tabs.select(self.audio_tab)
             inactive = 'hidden' if mode in HID_MODES else 'disabled'
             self.tabs.tab(panel, state='normal' if selected == mode else inactive)
+        if selected in CURVE_MODES:
+            self.output_hint.pack_forget()
+            self.plot.pack(side='right',padx=(20,0),fill='both')
+            self.curve_reset.configure(text=f'기본값 {default_curve(selected):.2f} 복원')
+            self.curve_row.pack(before=self.quick_hint, fill='x', pady=(12, 0))
+        else:
+            self.curve_row.pack_forget()
+            self.plot.pack_forget()
+            self.output_hint.configure(text='Bridge는 4채널 · 48 kHz 출력 장치를 직접 선택하고 시작할 때마다 raw 설정을 확인하세요.\n\n현재 장치와 형식이 맞지 않으면 시작을 차단합니다.')
+            self.output_hint.pack(side='right',padx=(18,0))
         if selected in HID_MODES:
             self.hid_settings_button.pack(anchor='w', pady=(8, 0))
         else:
@@ -280,13 +427,14 @@ class UnifiedApp(App):
         if not route.studio_device:
             self.studio_card.grid_remove()
             self.xinput_note.configure(text=route.note)
-            self.quick_card.grid(row=0, column=1, rowspan=2, sticky='nsew', padx=(5, 0))
+            self.quick_card.grid(row=0, column=0, columnspan=2, sticky='nsew')
         else:
             self.quick_card.grid_remove()
             self.studio_card.grid()
         self.tabs.tab(self.remap_tab, state='disabled' if self.output_management_reason() else 'normal')
         if self.tabs.select() == str(self.remap_tab) and self.output_management_reason():
             self.tabs.select(self.audio_tab)
+        self.layout.route(selected)
         self.route_label.configure(text='게임 소리의 복사본 → 선택한 출력 방식')
         self.last_render = None
         self.render()
@@ -308,10 +456,13 @@ class UnifiedApp(App):
         if self._integrated_ready:
             self._render_transport()
 
-    def render(self):
-        super().render()
-        if self._integrated_ready:
-            self._render_transport()
+    def _start_or_cancel(self):
+        # Bind once. Configuring a Python command on every poll accumulates
+        # Tcl commands (and bound methods) until the widget is destroyed.
+        if self._close_requested:
+            self.cancel_close()
+        else:
+            self.start()
 
     def render_connection(self):
         super().render_connection()
@@ -332,64 +483,77 @@ class UnifiedApp(App):
         discovery_pending = self.hid_discovery_pending()
         transition = (state.phase in ('starting', 'stopping', 'cleanup_failed')
                       or self.resources.pending or bool(self.resources.error) or bool(discovery_error))
-        self.start_button.configure(text='선택 방식으로 전환' if state.active and state.active != state.selected else '시작',
-                                    command=self.start,
-                                    state='disabled' if self._close_requested or transition or self.games_busy or discovery_pending or state.active == state.selected else 'normal')
         if self._close_requested and not self.closing:
-            self.start_button.configure(text='종료 취소', command=self.cancel_close, state='normal')
-        self.stop_button.configure(state='normal', text='정리 재시도' if state.cleanup_pending or self.resources.error or discovery_error else '전체 정지')
-        self.output_choice.configure(state='disabled' if self._close_requested or state.phase in ('starting', 'stopping') else 'readonly')
+            show(self.start_button, text='종료 취소', state='normal')
+        else:
+            disabled = self.closing or transition or self.games_busy or discovery_pending or state.active == state.selected
+            show(self.start_button, text='선택 방식으로 전환' if state.active and state.active != state.selected else '시작',
+                                        state='disabled' if disabled else 'normal')
+        show(self.stop_button, state='normal', text='정리 재시도' if state.cleanup_pending or self.resources.error or discovery_error else '전체 정지')
+        show(self.output_choice, state='disabled' if self._close_requested or state.phase in ('starting', 'stopping') else 'readonly')
         active = LABELS.get(state.active, '없음')
-        self.actual.set(f'활성 출력: {active} · {PHASES[state.phase]}')
+        actual = f'활성 출력: {active} · {PHASES[state.phase]}'
+        if state.phase == 'cleanup_failed' and state.owner_mode in HID_MODES:
+            actual = f'{LABELS[state.owner_mode]} 정리 미완료 · 원래 패드의 연결을 확인한 뒤 정리 재시도를 누르세요.'
         if state.selected in HID_MODES and state.phase == 'error' and state.error:
             cause = state.error.splitlines()[0]
             if cause in ('HID haptics audio input expired', 'HID haptics input timestamp is invalid or expired',
                          'Switch Bluetooth output cancelled or audio expired', 'APEX grip output cancelled or expired'):
-                self.actual.set('출력 정지 · 오디오 입력 기한이 지났습니다. 선택한 게임이나 캡처 장치를 확인한 뒤 다시 시작하세요.')
+                actual = '출력 정지 · 오디오 입력 기한이 지났습니다. 선택한 게임이나 캡처 장치를 확인한 뒤 다시 시작하세요.'
             else:
-                self.actual.set(f'출력 정지 · {cause}')
+                actual = '출력 정지 · '+(cause[:36]+'…' if len(cause)>36 else cause)
         if self.resources.pending:
-            self.actual.set('DS5 보조 출력·장치 작업 종료 중 · 새 출력 대기')
+            actual = 'DS5 보조 출력·장치 작업 종료 중 · 새 출력 대기'
         elif self.xbox.worker.alive:
-            self.actual.set(f'활성 출력: {active} · DS5 Xbox 호환 경로 실행 중')
+            actual = f'활성 출력: {active} · DS5 Xbox 호환 경로 실행 중'
         if self.resources.error:
-            self.actual.set('활성 출력: 없음 · DS5 보조 출력 정리 미완료')
+            actual = '활성 출력: 없음 · DS5 보조 출력 정리 미완료'
         elif discovery_error:
-            self.actual.set('활성 출력: 없음 · 패드 조회 핸들 정리 미완료')
+            actual = '활성 출력: 없음 · 패드 조회 핸들 정리 미완료'
         elif discovery_pending:
-            self.actual.set('활성 출력: 없음 · 패드 조회 작업 중')
+            actual = '활성 출력: 없음 · 패드 조회 작업 중'
+        if self.actual.get()!=actual:
+            self.actual.set(actual)
         if external_owner(state) or not ROUTES[state.selected].studio_device:
             # The inherited summary refers to the saved Studio destination and
             # DS5 engine only. Neither describes a Bridge/XInput output owner.
-            self.connection_summary.configure(
+            show(self.connection_summary,
                 text=f'선택 출력: {LABELS[state.selected]} · 활성 출력: {active}')
-        self.badge.configure(text=PHASES[state.phase], fg=ACCENT if state.active else MUTED)
+        show(self.badge, text=PHASES[state.phase], foreground=ACCENT if state.active else MUTED)
         locked = external_owner(state) or transition
-        self.xinput_panel.set_locked(locked)
+        curve_live = state.active == state.selected and not self._quick_locked(state)
+        self.xinput_panel.set_locked(locked or self._close_requested or discovery_pending,
+                                     curve_live=curve_live and state.selected == 'xinputlight')
+        if state.owner_mode == 'ds5light':
+            self.xinput_panel.curve_spin.configure(state='disabled')
         self.bridge_panel.set_locked(locked)
-        for panel in self.hid_panels.values():
-            panel.set_locked(locked or state.owner_mode is not None or self._close_requested or discovery_pending)
+        for mode, panel in self.hid_panels.items():
+            panel.set_locked(locked or state.owner_mode is not None or self._close_requested or discovery_pending,
+                             curve_live=curve_live and state.selected == mode)
         self._sync_quick()
         # Capture/PC values remain live only for the established DS5 engine.
         if locked or state.owner_mode and state.owner_mode != state.selected:
             for widget in self.filter_widgets + self.scope_buttons + [self.channel_choice, self.game, self.refresh_button, self.order_box, self.load_button, self.limiter_box]:
-                widget.configure(state='disabled')
+                show(widget, state='disabled')
             self.filter_switch.set_enabled(False)
             for switch in self.mix_switches:switch.set_enabled(False)
         else:
             self.filter_switch.set_enabled(True)
         blocked = bool(self.output_management_reason())
-        self.tabs.tab(self.remap_tab, state='disabled' if blocked else 'normal')
-        self.xbox.button.configure(state='disabled' if blocked else 'normal')
+        tab_state='disabled' if blocked else 'normal'
+        if str(self.tabs.tab(self.remap_tab,'state'))!=tab_state:
+            self.tabs.tab(self.remap_tab,state=tab_state)
+        show(self.xbox.button, state='disabled' if blocked else 'normal')
         if blocked:
             p = self.studio_window
             for widget in (p.refresh, p.recover, p.apply, p.choice, p.device, p.intensity_scale, p.intensity_read, p.intensity_apply):
-                widget.configure(state='disabled')
+                show(widget, state='disabled')
             for entry in p.extra.values():
                 for key in ('scale', 'read', 'apply'):entry[key].configure(state='disabled')
-        self.studio_window.recover.configure(state='disabled' if self.output_recovery_reason() else 'normal')
+        show(self.studio_window.recover, state='disabled' if self.output_recovery_reason() else 'normal')
         if self.connection and self.connection.winfo_exists():self.render_connection()
-        self.flow.configure(text=ROUTES[state.selected].flow)
+        show(self.flow, text=ROUTES[state.selected].flow)
+        self.layout.sync(state,blocked)
 
     def _launch_settings(self, mode):
         if mode not in ROUTES:
@@ -418,7 +582,7 @@ class UnifiedApp(App):
                         output_name=None if self.destination.get() == AUTO else self.destination.get(),
                         controls=deepcopy(self.controls), process_pid=pid, process_channels=CHANNELS[self.channel.get()],
                         studio_path=panel.paths[i] if 0 <= i < len(panel.paths) else None, expected_process=expected)
-        from xinput_capture import CaptureConfig, list_loopback_devices, process_capture_supported
+        from xinput_capture import CaptureConfig, process_capture_supported
         from xinput_pipeline import validate_controls
         validate_controls(self.controls)
         common = dict(center=self.controls.center, rear=self.controls.rear, lfe=self.controls.lfe, limiter=self.controls.limiter)
@@ -433,11 +597,14 @@ class UnifiedApp(App):
             # not run on Tk while a transition or stop is being coordinated.
             capture = CaptureConfig(**common)
         else:
-            rows = list_loopback_devices()
-            matches = [row for row in rows if row.get('is_default')] if self.source.get() == AUTO else [row for row in rows if row['name'] == self.source.get()]
-            if len(matches) != 1:
-                raise ValueError('선택한 오디오 장치가 없거나 이름이 중복됩니다. 입력을 다시 선택하세요.')
-            capture = CaptureConfig(device_index=int(matches[0]['index']), expected_device=matches[0], **common)
+            name = self.source.get()
+            name = None if name == AUTO else name
+            # Snapshot the endpoint shown in the UI when available. The capture
+            # worker resolves the current name/default and checks its identity.
+            matches = [row for row in self.ds if row.get('isLoopbackDevice') and row['name'] == name]
+            if len(matches) > 1:
+                raise ValueError('선택한 오디오 장치의 이름이 중복됩니다. 입력을 다시 선택하세요.')
+            capture = CaptureConfig(device_name=name, expected_device=matches[0] if matches else None, **common)
         if mode in HID_MODES:
             panel = self.hid_panels[mode]
             studio, output_device = panel.settings()
@@ -521,12 +688,17 @@ class UnifiedApp(App):
         self.intent_generation += 1
         self.device_read_after_stop = False
         self.coordinator.stop()
+        self._retire_curve_press(self.coordinator.snapshot())
+        if self._close_requested and not self.closing:
+            shutdown_phase(self, 'output_stop_requested')
         for panel in self.hid_panels.values():
             if panel.cleanup_error and not panel.refreshing:
                 panel.begin_refresh(cleanup_only=True)
         if self.closing and getattr(self, '_desktop_shutdown_ready', False):
             return False
         self.coordinator.set_start_barrier(False)
+        if self._close_requested:
+            shutdown_phase(self, 'resource_barrier')
         self.resources.begin(stop_xbox=True)
         if self.resources.error:self.coordinator.set_start_barrier(False, self.resources.error)
         self._status_key = None
@@ -544,10 +716,8 @@ class UnifiedApp(App):
                 ready, error = self.resources.poll()
                 self.coordinator.set_start_barrier(ready, error)
             state = self.coordinator.poll()
-            from rumble_diagnostics import flush_faults
-            try:
-                flush_faults(self.output_store.path.parent)
-            except OSError:
+            writing_fault = self.fault_writer.poll(self._close_requested)
+            if self.fault_writer.error:
                 self.status.set('최근 진동 오류 기록을 저장할 수 없습니다. 저장 폴더를 확인하세요.')
             self.engine = self.coordinator.ds5_engine
             self.stopping = state.phase == 'stopping'
@@ -558,12 +728,49 @@ class UnifiedApp(App):
                 self._status_key = key
                 self.last_render = None
             self.render()
+            self.xinput_log.ui_poll()
+            notice = self.xinput_log.save_message()
+            if self.xinput_panel.log_status.get() != notice:
+                self.xinput_panel.log_status.set(notice)
             if (getattr(self, 'device_read_after_stop', False) and not self._close_requested
                     and not self.output_cleanup_pending() and state.phase in ('stopped', 'error')):
                 self.device_read_after_stop = False
                 if state.selected == 'ds5light' and self._device_read_intent == self.intent_generation:
                     self.refresh_device()
-            if self._close_requested and not self.hid_discovery_pending() and not discovery_error and not self.resources.pending and not self.resources.error and state.phase in ('stopped', 'error') and not state.cleanup_pending:
+            if self._close_requested:
+                wait = []
+                if state.phase not in ('stopped', 'error') or state.owner_mode or state.cleanup_pending:
+                    wait.append(f'output={state.owner_mode}/{state.phase}/{state.generation}')
+                elif not self._shutdown_output_stopped:
+                    self._shutdown_output_stopped = True
+                    shutdown_phase(self, 'output_stopped')
+                if self.resources.pending or self.resources.error:
+                    wait.append('desktop')
+                    for name, busy in (('battery', self.battery.busy), ('studio', self.studio_window.busy),
+                                       ('remap', self.remap_panel.busy), ('management', self.xbox.busy),
+                                       ('xbox', self.xbox.worker.alive), ('recovery', getattr(self, 'recovery_active', False))):
+                        if busy:wait.append(name)
+                if self.hid_discovery_pending() or discovery_error:
+                    wait.append('hid_discovery')
+                if writing_fault:
+                    wait.append('hid_fault_save')
+                if self.xinput_log.saving:
+                    wait.append('xinput_fault_save')
+                exporter = self.xinput_panel.incident_export
+                if exporter.thread is not None and exporter.thread.is_alive():
+                    wait.append('xinput_log_export')
+                if self.games_worker is not None and self.games_worker.is_alive():
+                    wait.append('game_list')
+                    self.status.set('전체 정지 요청됨 · 게임 목록 조회 작업의 종료를 기다립니다.')
+                if self.rumble_window is not None:
+                    if self.rumble_window.cleanup_pending():
+                        wait.append(self.rumble_window.shutdown_detail())
+                        self.status.set('전체 정지 요청됨 · 진동 진단 작업의 종료를 기다립니다.')
+                    elif self.rumble_window.save_error is not None and not wait:
+                        shutdown_phase(self, 'diagnostic_save_failed', self.rumble_window.shutdown_detail())
+                if wait:
+                    shutdown_phase(self, 'waiting', ' '.join(wait))
+                    return
                 if self._poll_id is not None:self.root.after_cancel(self._poll_id)
                 self._poll_id = None
                 # The original shutdown still owns its durable remap/HidHide
@@ -612,6 +819,10 @@ class UnifiedApp(App):
                     self.battery_icon.show(self.battery)
                     if self.features.value['shortcut']['enabled']:
                         self.notice.set(tr('음소거 단축키') + ' · ' + tr(self.shortcut.status))
+            else:
+                # The desktop barrier waits for this owner too. Keep retiring
+                # completed reads while new Studio I/O is gated.
+                self.battery.drain_completed()
             self.work_indicator.update()
             self.update_common_controls()
         except Exception as exc:
@@ -654,13 +865,14 @@ class UnifiedApp(App):
         try:
             document = deepcopy(self.output_store.value)
             document['selected_output'] = self.coordinator.snapshot().selected
-            document['xinput'] = self.xinput_panel.document()
-            document['bridge'] = self.bridge_panel.document()
+            # Preserve extension fields not represented by the controls.
+            document['xinput'].update(self.xinput_panel.document())
+            document['bridge'].update(self.bridge_panel.document())
             for mode, panel in self.hid_panels.items():
-                document[mode] = panel.document()
+                document[mode].update(panel.document())
             self.output_store.save(document)
         except Exception as exc:
-            self.status.set('통합 설정 저장 실패 · 기존 파일 보존: ' + str(exc))
+            self.status.set('통합 설정 저장 실패 · 공통 설정 저장 완료 · 기존 출력 설정 보존 · ' + str(exc))
             return False
 
     def close(self):
@@ -668,22 +880,32 @@ class UnifiedApp(App):
             return App.close(self)
         if not self._close_requested:
             self._close_requested = True
-            if self.rumble_window is not None:
-                self.rumble_window.end('app_closed')
+            self._shutdown_output_stopped = False
+            shutdown_phase(self, 'close_requested', 'selected=' + self.coordinator.snapshot().selected)
+            self.stop()
+            self.xinput_panel.incident_export.cancel()
+            self.xbox.cancel_management()
             cancel_recovery = getattr(getattr(self, 'recovery_controller', None), 'closing_requested', None)
             if callable(cancel_recovery):cancel_recovery()
-            self.stop()
+            if self.rumble_window is not None:
+                try:self.rumble_window.end('app_closed')
+                except Exception as exc:
+                    shutdown_phase(self, 'diagnostic_end_failed', type(exc).__name__)
+                    self.status.set('진단 종료 요청 실패 · ' + str(exc))
         self.poll_output(schedule=False)
 
     def cancel_close(self):
         if self.closing:return
+        shutdown_phase(self, 'close_cancelled')
         self._close_requested = False
+        App._resume_game_lookup(self)
         self._status_key = None
         self.status.set('종료 취소 · 출력은 정지 상태를 유지합니다. 남은 정리를 재시도하거나 DS5 연결 복구하세요.')
         self.render()
 
     def shutdown_cancelled(self):
         """Return from legacy durable cleanup without reviving a retired lease."""
+        shutdown_phase(self, 'close_cancelled')
         self._close_requested = False
         self._desktop_shutdown_ready = False
         self._status_key = None
@@ -700,7 +922,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.4 Beta · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.5 · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')
@@ -717,12 +939,17 @@ def main():
         locks.append(InstanceLock())
         locks.append(XInputInstanceLock())
         app = UnifiedApp(root, settings_dir=args.settings_dir)
+        app.shutdown_trace = ShutdownTrace()
         def done():
             for lock in reversed(locks):lock.close()
+            shutdown_phase(app, 'destroy_enter')
             root.destroy()
+            shutdown_phase(app, 'destroy_return')
         app.close_callback = done
         root.protocol('WM_DELETE_WINDOW', app.close)
         root.mainloop()
+        shutdown_phase(app, 'mainloop_return')
+        app.shutdown_trace.flush_after_mainloop()
     except Exception as exc:
         for lock in reversed(locks):lock.close()
         messagebox.showerror('통합 앱 실행 실패', str(exc), parent=root)

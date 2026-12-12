@@ -30,6 +30,9 @@ def history_lines(names,measure,width,rows=4):
     if line:lines.append(line)
     return lines[-rows:]
 
+class PicoKey(str):
+    """Preserve key names while distinguishing them from controller events."""
+
 class OutputChoice(ttk.Combobox):
     """Readable labels while keeping protocol names stable."""
     def __init__(self,parent,**kwargs):
@@ -62,96 +65,147 @@ class RemapPanel:
         self.selection_title=tk.StringVar(value='× 버튼')
         self.mapping_summary=tk.StringVar(value='기본 동작')
         self.preset_index=0;self.preset_name=tk.StringVar(value='프리셋 1')
-        shell=ttk.Frame(self.frame);shell.pack(fill='both',expand=True)
-        sidebar=ttk.Frame(shell,width=156,padding=(0,4,8,0));sidebar.pack(side='left',fill='y');sidebar.pack_propagate(False)
-        ttk.Label(sidebar,text='PC 프리셋',font=('맑은 고딕',13,'bold')).pack(anchor='w',pady=(0,16))
+        from ui_help import help_icon, attach_help
+        from xbox_turbo import SourceTurboPanel
+        main=self.frame
+        self.in_test=False
+        self.touch_start=None
+        self.pad_mode='패드'
+        header=ttk.Frame(main,padding=(6,6));header.pack(fill='x')
+        ttk.Label(header,text='PC 프리셋',font=('맑은 고딕',10,'bold')).pack(side='left')
+        help_icon(header,'이 PC에 보관할 슬롯을 선택합니다. 이름을 바꾼 뒤 PC에 저장하세요.\n불러온 설정은 임시 적용 또는 Pico에 저장을 눌러야 패드에 반영됩니다.')
         self.preset_buttons=[]
         for i in range(4):
-            b=ttk.Button(sidebar,command=lambda j=i:self.choose_preset(j));b.pack(fill='x',pady=5);self.preset_buttons.append(b)
-        ttk.Separator(sidebar).pack(fill='x',pady=16)
-        ttk.Entry(sidebar,textvariable=self.preset_name).pack(fill='x')
-        self.save_preset_button=ttk.Button(sidebar,text='이 프리셋에 저장',command=self.save_preset);self.save_preset_button.pack(fill='x',pady=(8,5))
-        ttk.Label(sidebar,text='이 PC에 4개 저장\n불러오기만으로 Pico 2 W에\n적용되지 않습니다.',style='Muted.TLabel').pack(anchor='w',pady=14)
-        main=ttk.Frame(shell);main.pack(side='left',fill='both',expand=True)
-        header=ttk.Frame(main);header.pack(fill='x')
-        ttk.Label(header,text='버튼 리매핑',font=('맑은 고딕',18,'bold')).pack(side='left')
-        self.read_button=ttk.Button(header,text='리맵 다시 읽기',command=self.read);self.read_button.pack(side='right')
-        ttk.Button(header,text='도움말',command=self.help).pack(side='right',padx=6)
-        self.preview_button=tk.Button(header,text='입력 테스트 시작',command=self.toggle_preview,width=18,font=('맑은 고딕',9),background='#263445',foreground='white',activebackground='#35475c',activeforeground='white',relief='flat',padx=10,pady=4);self.preview_button.pack(side='right')
-        self.controller_image=tk.PhotoImage(master=self.frame,file=str(Path(__file__).parent/'assets'/'dualsense-ui.png'))
-        self.history_font=tkfont.Font(root=self.frame,family='Segoe UI Symbol',size=11,weight='bold')
-        self.pad=tk.Canvas(main,height=340,bg='#18212e',highlightthickness=0)
-        self.pad.bind('<Button-1>',self.pad_click)
+            b=ttk.Button(header,width=3,command=lambda j=i:self.choose_preset(j))
+            attach_help(b,lambda j=i:f'{j+1:02}  '+(self.preset_store.slots[j] or {}).get('name','빈 프리셋'))
+            b.pack(side='left',padx=2)
+            self.preset_buttons.append(b)
+        ttk.Entry(header,textvariable=self.preset_name,width=13).pack(side='left',padx=5,expand=True,fill='x')
+        self.save_preset_button=ttk.Button(header,text='PC에 저장',command=self.save_preset)
+        self.save_preset_button.pack(side='left',padx=(0,12))
+        self.preview_button=tk.Button(header,text='입력 테스트 시작',command=self.toggle_preview,width=18,font=('맑은 고딕',9,'bold'),background='#205EE5',foreground='white',disabledforeground='#ECF3FF',activebackground='#154CC3',activeforeground='white',relief='flat',padx=3,pady=6)
+        self.preview_button.pack(side='left')
+        help_icon(header,'오디오햅틱을 정지한 뒤 시작하세요. PC가 받은 패드 버튼 또는 Xbox로 전달한 버튼과 Pico 키보드 입력을 보여 줍니다. 테스트를 종료하거나 탭을 옮기면 감시를 멈춥니다.')
+        self.read_button=ttk.Button(header,text='리맵 다시 읽기',command=self.read)
+        self.read_button.pack(side='right',padx=(6,0))
+
+        body=ttk.Frame(main);body.pack(fill='x',pady=(5,3))
+        body.columnconfigure(0,weight=3);body.columnconfigure(2,weight=2)
+        left=ttk.Frame(body,padding=(6,3));left.grid(row=0,column=0,sticky='nsew')
+        ttk.Separator(body,orient='vertical').grid(row=0,column=1,sticky='ns',padx=6)
+        right=ttk.Frame(body,padding=(6,3));right.grid(row=0,column=2,sticky='nsew')
+        right.columnconfigure(0,weight=1);right.rowconfigure(0,weight=1)
+        selector=ttk.Frame(left);selector.pack(fill='x')
+        self.input_title=ttk.Label(selector,text='입력 선택',font=('맑은 고딕',11,'bold'))
+        self.input_title.pack(side='left')
+        help_icon(selector,'그림의 버튼을 누르거나 방향키로 선택합니다. 터치패드의 클릭과 드래그는 다릅니다.\n왼쪽 또는 오른쪽 절반에서 한 손가락으로 클릭하지 않고 밀고 떼면 그 방향의 스와이프가 한 번 실행됩니다.')
+        self.list_button=ttk.Button(selector,text='설정 목록',command=self.toggle_advanced)
+        self.list_button.pack(side='right')
+        self.swipe_tab=ttk.Button(selector,text='스와이프',command=lambda:self.show_pad('스와이프'))
+        self.swipe_tab.pack(side='right',padx=4)
+        self.pad_tab=ttk.Button(selector,text='패드',command=lambda:self.show_pad('패드'))
+        self.pad_tab.pack(side='right')
+        original=tk.PhotoImage(master=self.frame,file=str(Path(__file__).parent/'assets'/'dualsense-ui.png'))
+        self.controller_image=original.zoom(3).subsample(4)
+        self.history_font=tkfont.Font(root=self.frame,family='맑은 고딕',size=10,weight='bold')
+        self.pad=tk.Canvas(left,width=428,height=326,bg='#FFFFFF',highlightthickness=1,
+                           highlightbackground='#FFFFFF',highlightcolor='#205EE5',takefocus=True)
+        self.pad.bind('<Button-1>',self.pad_press)
+        self.pad.bind('<ButtonRelease-1>',self.pad_release)
         self.frame.bind('<Unmap>',lambda e:self.stop_preview() if e.widget is self.frame else None)
         self.frame.bind('<Destroy>',lambda e:self.stop_preview() if e.widget is self.frame else None)
         self.pad.bind('<Motion>',self.pad_hover)
         self.pad.pack(fill='x',pady=(4,2));self.pad.bind('<Configure>',self.draw_pad)
         self.pad.bind('<Left>',lambda e:self.step_button(-1))
         self.pad.bind('<Right>',lambda e:self.step_button(1))
-        self.pad.configure(takefocus=True)
-        self.mapping_hint=ttk.Label(main,text='현재 적용 동작 → 변경할 동작* · 적용 후에는 새 동작만 표시',wraplength=700,width=1,anchor='center');self.mapping_hint.pack(fill='x')
-        self.preview_hint=ttk.Label(message_area(main,3),text='패드의 버튼을 클릭하여 아래에서 설정하세요.',style='Muted.TLabel',anchor='center',wraplength=700,width=1);self.preview_hint.pack(fill='x',pady=(0,6))
-        editor=ttk.Frame(main,padding=5);self.editor=editor;editor.pack(fill='x')
+        self.mapping_hint=ttk.Label(left,text='',width=1,anchor='center',style='Muted.TLabel')
+        self.mapping_hint.pack(fill='x')
+
+        self.monitor=tk.Canvas(right,width=288,height=355,bg='#FFFFFF',highlightthickness=0)
+        self.monitor.bind('<Configure>',lambda event:self.draw_history(force=True))
+        editor=ttk.Frame(right);self.editor=editor;editor.grid(row=0,column=0,sticky='nsew')
         heading=ttk.Frame(editor);heading.pack(fill='x')
-        ttk.Label(heading,textvariable=self.selection_title,font=('맑은 고딕',15,'bold'),wraplength=520).pack(side='left')
-        ttk.Label(heading,text='  →  ',foreground='#82e5cc').pack(side='left')
-        ttk.Label(heading,textvariable=self.mapping_summary,foreground='#82e5cc',wraplength=200).pack(side='left')
-        fields=ttk.Frame(editor);fields.pack(fill='x',pady=(10,6))
-        ttk.Label(fields,text='이 버튼을 누르면').grid(row=0,column=0,sticky='w',padx=(0,14))
-        self.output=OutputChoice(fields,state='readonly',width=18);self.output.set('Keyboard');self.output.grid(row=0,column=1,sticky='ew')
+        ttk.Label(heading,text='동작 편집',font=('맑은 고딕',11,'bold')).pack(side='left')
+        help_icon(heading,'입력 조건과 실행할 동작을 지정합니다. 그림의 주황색 점과 *은 아직 패드에 적용하지 않은 변경입니다. 설정 목록에서 기존 고급 매크로도 확인할 수 있습니다.')
+        self.help_button=ttk.Button(heading,text='도움말',command=self.help)
+        self.help_button.pack(side='right')
+        summary=ttk.Frame(editor);summary.pack(fill='x',pady=(7,4))
+        ttk.Label(summary,textvariable=self.selection_title,wraplength=118,width=18).pack(side='left')
+        ttk.Label(summary,text=' → ',foreground='#205EE5').pack(side='left')
+        ttk.Label(summary,textvariable=self.mapping_summary,foreground='#205EE5',wraplength=116,width=12).pack(side='left',fill='x',expand=True)
+        fields=ttk.Frame(editor);fields.pack(fill='x',pady=(4,5))
+        ttk.Label(fields,text='실행 동작').pack(side='left',padx=(0,8))
+        self.output=OutputChoice(fields,state='readonly',width=16);self.output.set('Keyboard')
+        self.output.pack(side='left',fill='x',expand=True)
         self.output.bind('<<ComboboxSelected>>',lambda e:self.output_selected())
-        from ui_help import help_icon
-        gyro_help=ttk.Frame(fields);gyro_help.grid(row=0,column=4)
-        help_icon(gyro_help,'자이로 켜기·끄기·토글: Studio 1.43.0 이상. Studio에서 자이로 마우스를 먼저 설정하세요. 버튼을 누를 때마다 Pico가 동작하며 원래 버튼 입력은 함께 전달됩니다. 감도·축 설정은 바꾸지 않습니다. 프로필 전환·재연결 후 일시 정지는 해제됩니다. 해당 입력의 PC 터보·토글은 사용할 수 없습니다.')
-        self.key_entry=ttk.Entry(fields,textvariable=self.keys,width=24,state='readonly',takefocus=True);self.key_entry.grid(row=0,column=2,sticky='ew',padx=10)
-        fields.columnconfigure(2,weight=1)
+        help_icon(fields,'자이로 켜기·끄기·토글은 Studio 1.43.0 이상에서 자이로 마우스를 먼저 설정해야 합니다. 원래 버튼 입력도 전달되며 PC 터보·토글은 사용할 수 없습니다.')
+        key_line=ttk.Frame(editor);key_line.pack(fill='x')
+        self.key_entry=ttk.Entry(key_line,textvariable=self.keys,width=14,state='readonly',takefocus=True)
+        self.key_entry.pack(side='left',fill='x',expand=True,padx=(0,5))
         self.key_entry.bind('<Button-1>',lambda e:self.key_entry.focus_set())
         self.key_entry.bind('<KeyPress>',self.capture_press)
         self.key_entry.bind('<KeyRelease>',self.capture_release)
         self.key_entry.bind('<FocusOut>',self.capture_blur)
-        ttk.Button(fields,text='특수키·숫자패드',command=self.key_picker).grid(row=0,column=3)
-        self.key_hint=ttk.Label(editor,text='키보드 조합: CTRL+SHIFT+A · 최대 4키',style='Muted.TLabel');self.key_hint.pack(anchor='w')
-        options=ttk.Frame(editor);options.pack(fill='x',pady=6)
-        modes=ttk.Frame(options);modes.pack(fill='x',pady=(0,6))
-        ttk.Label(modes,text='추가 기능').pack(side='left',padx=(0,12))
+        ttk.Button(key_line,text='특수키·숫자패드',command=self.key_picker).pack(side='right')
+        self.key_hint=ttk.Label(editor,text='',wraplength=280,width=1,style='Muted.TLabel')
+        self.key_hint.pack(fill='x',pady=(4,8))
+        modes=ttk.Frame(editor);modes.pack(fill='x',pady=(0,6))
+        ttk.Label(modes,text='추가 기능').pack(side='left',padx=(0,8))
         self.action_mode=tk.StringVar(value='기본 키 지정')
-        self.mode_choice=ttk.Combobox(modes,textvariable=self.action_mode,values=('기본 키 지정','패드 키 조합','키보드 조합'),state='readonly',width=28);self.mode_choice.pack(side='left')
+        self.mode_choice=ttk.Combobox(modes,textvariable=self.action_mode,values=('기본 키 지정','패드 키 조합','키보드 조합'),state='readonly',width=18)
+        self.mode_choice.pack(side='left',fill='x',expand=True)
         self.mode_choice.bind('<<ComboboxSelected>>',lambda e:self.action_changed())
-        self.keep_original=ttk.Checkbutton(options,text='원래 버튼도 함께 누르기',variable=self.replace,onvalue=False,offvalue=True,command=self.edit)
-        self.keep_original.pack(anchor='w')
-        ttk.Label(options,text='예: ×를 A로 바꾼 경우, 체크하면 ×와 A가 함께 입력됩니다.',style='Muted.TLabel').pack(anchor='w',pady=(3,0))
-        actions=ttk.Frame(editor);actions.pack(fill='x')
-        ttk.Button(actions,text='기본 동작으로 초기화',command=self.clear).pack(side='left')
-        from ui_help import help_icon
-        help_icon(actions,'선택한 버튼 또는 스와이프의 리맵만 지웁니다. 전체 초기화가 아닙니다.\nPico 2 W에 적용을 눌러야 장치에 반영됩니다.')
-        ttk.Button(actions,text='여러 패드 버튼 함께 누르기',command=self.chord_picker).pack(side='left',padx=8)
-        ttk.Button(actions,text='설정 목록',command=self.toggle_advanced).pack(side='left',padx=8)
-        from xbox_turbo import SourceTurboPanel
-        self.turbo_panel=SourceTurboPanel(app,main,self)
-        # Advanced rows and chord inputs are available on demand, outside the main layout.
+        help_icon(modes,'패드 키 조합은 한 버튼으로 여러 버튼을 함께 누릅니다. 키보드 조합은 수정키를 포함해 최대 네 키입니다. 스와이프는 밀고 떼면 한 번 실행됩니다.')
+        keep=ttk.Frame(editor);keep.pack(fill='x',pady=(2,8))
+        self.keep_original=ttk.Checkbutton(keep,text='원래 버튼도 함께 누르기',variable=self.replace,onvalue=False,offvalue=True,command=self.edit)
+        self.keep_original.pack(side='left')
+        help_icon(keep,'✕를 A 키로 바꾼 경우 이 옵션을 켜면 ✕와 A가 함께 입력됩니다. 스와이프에는 적용되지 않습니다.')
+        ttk.Button(editor,text='여러 패드 버튼 함께 누르기',command=self.chord_picker).pack(fill='x',pady=3)
+        actions=ttk.Frame(editor);actions.pack(fill='x',pady=3)
+        ttk.Button(actions,text='선택한 동작 초기화',command=self.clear).pack(side='left',fill='x',expand=True)
+        help_icon(actions,'선택한 버튼 또는 스와이프의 리맵만 지웁니다. 임시 적용 또는 Pico에 저장을 눌러야 장치에 반영됩니다.')
         self.advanced=None
         self.table=ttk.Treeview(main,columns=('on','input','output'),show='headings',height=8,selectmode='browse')
         for key,title,width in [('on','켜짐',55),('input','입력',220),('output','출력',160)]:
             self.table.heading(key,text=title);self.table.column(key,width=width)
-        # Selection is explicit; hidden tree has no queued selection callback.
-        ps_row=ttk.Frame(main);ps_row.pack(anchor='w',pady=(6,4))
+        self.preview_hint=ttk.Label(message_area(main,2),text='',style='Muted.TLabel',anchor='center',wraplength=700,width=1)
+        self.preview_hint.pack(fill='x')
+        ttk.Separator(main).pack(fill='x',pady=3)
+        ps_row=ttk.Frame(main);ps_row.pack(fill='x',pady=3,padx=5)
         self.ps_check=ttk.Checkbutton(ps_row,text='Studio PS 단축키 사용',variable=self.ps_enabled,command=self.ps_changed);self.ps_check.pack(side='left')
-        from ui_help import help_icon
-        self.ps_help=help_icon(ps_row,'켜면 Studio의 PS 버튼 조합 단축키를 사용하며, PS 버튼 리맵은 비활성화됩니다.\n기존 리맵 내용은 보존됩니다. 체크를 해제해도 자동으로 다시 활성화하지 않습니다.\n변경은 적용 버튼을 눌러 장치에 반영하세요.')
-        self.common_check=ttk.Checkbutton(main,text='모든 장치 프로필에 같은 버튼 설정 저장',variable=self.common_apply,command=self.common_changed);self.common_check.pack(anchor='w')
-        bottom=ttk.Frame(main);self.bottom=bottom;bottom.pack(fill='x',pady=4)
-        self.revert_button=ttk.Button(bottom,text='편집 취소',command=self.revert);self.revert_button.pack(side='left')
-        ttk.Button(bottom,text='모든 버튼 기본값으로',command=self.reset_all).pack(side='left',padx=8)
-        apply_bar=ttk.Frame(main);apply_bar.pack(fill='x',pady=3)
-        self.apply_button=ttk.Button(apply_bar,text='Pico에 저장',command=self.apply,style='Accent.TButton');self.apply_button.pack(side='right')
-        self.temporary_button=ttk.Button(apply_bar,text='임시 적용',command=lambda:self.apply(temporary=True),style='Accent.TButton');self.temporary_button.pack(side='right',padx=5)
+        self.ps_help=help_icon(ps_row,'켜면 Studio의 PS 버튼 조합 단축키를 사용하며, PS 버튼 리맵은 비활성화됩니다.\n기존 리맵은 보존됩니다. 체크를 해제해도 자동으로 다시 활성화하지 않습니다.\n변경은 적용 버튼을 눌러 장치에 반영하세요.')
+        self.common_check=ttk.Checkbutton(ps_row,text='모든 장치 프로필에 같은 버튼 설정 저장',variable=self.common_apply,command=self.common_changed)
+        self.common_check.pack(side='left',padx=(10,0))
+        help_icon(ps_row,'현재 프로필을 장치에 먼저 저장하세요. 모든 프로필 저장을 켜면 임시 적용은 사용할 수 없습니다.')
+        self.turbo_button=ttk.Button(ps_row,text='터보·토글 열기',command=self.show_turbo)
+        self.turbo_button.pack(side='right')
+        self.turbo_box=ttk.Frame(main)
+        self.turbo_panel=SourceTurboPanel(app,self.turbo_box,self)
+        self.turbo_panel.state_label.configure(foreground='#915511')
+        self.apply_bar=apply_bar=ttk.Frame(main);apply_bar.pack(fill='x',pady=4,padx=5)
         self.restore_temporary_button=None;self.retry_save_button=None
-        self.troubleshoot_button=ttk.Button(apply_bar,text='리맵 문제 해결',command=self.remap_troubleshoot);self.troubleshoot_button.pack(side='left')
-        self.status_label=ttk.Label(message_area(main,3),textvariable=self.status,wraplength=700,width=1,style='Muted.TLabel');self.status_label.pack(fill='x',pady=4)
+        self.troubleshoot_button=ttk.Button(apply_bar,text='리맵 문제 해결',command=self.remap_troubleshoot)
+        self.troubleshoot_button.pack(side='left')
+        bottom=ttk.Frame(apply_bar);self.bottom=bottom;bottom.pack(side='left',padx=5)
+        ttk.Button(bottom,text='모든 버튼 기본값으로',command=self.reset_all).pack(side='left')
+        self.revert_button=ttk.Button(bottom,text='편집 취소',command=self.revert);self.revert_button.pack(side='left',padx=(5,0))
+        self.apply_button=ttk.Button(apply_bar,text='Pico에 저장',command=self.apply,style='Accent.TButton');self.apply_button.pack(side='right')
+        self.temporary_button=ttk.Button(apply_bar,text='임시 적용',command=lambda:self.apply(temporary=True))
+        self.temporary_button.pack(side='right',padx=5)
+        help_icon(apply_bar,'편집 취소는 마지막으로 읽은 설정을 불러옵니다. 임시 적용은 정상 종료 때 복원되며, Pico에 저장은 장치에 기록해 다음 연결에도 유지합니다.')
+        self.status_label=ttk.Label(message_area(main,3),textvariable=self.status,wraplength=700,width=1,style='Muted.TLabel');self.status_label.pack(fill='x')
         main.bind('<Configure>',self.wrap_messages,add='+')
         self.refresh();self.refresh_presets();self.choose_button(5)
         self.frame.bind('<Map>',lambda e:self.update_availability() if e.widget is self.frame else None)
         self.update_availability()
+
+    def show_turbo(self):
+        if self.turbo_box.winfo_manager():
+            self.turbo_box.pack_forget()
+            self.turbo_button.configure(text='터보·토글 열기')
+        else:
+            self.turbo_box.pack(fill='x',before=self.apply_bar)
+            self.turbo_button.configure(text='터보·토글 닫기')
     def remap_troubleshoot(self):
         win=self.dialog('remap_troubleshoot','리맵 문제 해결')
         if win is None:return
@@ -181,75 +235,178 @@ class RemapPanel:
 
     def wrap_messages(self,event):
         width=max(120,event.width-8)
-        for label in (self.mapping_hint,self.preview_hint,self.status_label):
+        for label in (self.preview_hint,self.status_label):
             if int(label.cget('wraplength'))!=width:label.configure(wraplength=width)
+    def show_pad(self,mode):
+        if self.in_test:return
+        self.pad_mode=mode
+        self.pad.focus_set()
+        self.draw_pad()
+
     def draw_pad(self,event=None):
-        p=self.pad;p.delete('all');ox=(p.winfo_width()-self.controller_image.width())/2
-        p.create_image(ox,0,image=self.controller_image,anchor='nw')
-        positions={'↑':(113,78,18,18),'↓':(113,138,18,18),'←':(83,109,18,18),'→':(144,109,18,18),
-            '□':(412,109,20,20),'×':(448,145,20,20),'○':(483,109,20,20),'△':(448,73,20,20),
-            'Create':(157,55,11,18),'Options':(402,55,11,18),'Touchpad':(280,132,48,10),'터치패드 좌측 클릭':(231,76,20,18),'터치패드 우측 클릭':(329,76,20,18),
-            'L3':(196,184,36,36),'R3':(365,184,36,36),'PS':(280,175,18,18),'Mute':(280,212,18,10),
-            'L2':(-32,24,25,15),'L1':(-32,65,25,15),'R2':(592,24,25,15),'R1':(592,65,25,15)}
+        p=self.pad
+        p.delete('all')
+        self.touch_start=None
         self.hit_regions=[]
+        self.swipe_regions=[]
+        matrix=self.pad_mode=='스와이프' and not self.in_test
+        self.pad_tab.configure(style='TButton' if matrix else 'Selected.TButton')
+        self.swipe_tab.configure(style='Selected.TButton' if matrix else 'TButton')
+        self.mapping_hint.configure(text='현재 눌린 버튼은 주황색으로 표시됩니다.' if self.in_test else
+            '장치 설정 미확인 · 다시 읽으세요.' if not self.snapshot else
+            '한 손가락으로 클릭 없이 밀고 떼면 한 번 실행됩니다.' if matrix else
+            '주황 점은 변경 대기 · 터치패드에서 드래그할 수 있습니다.')
+        if matrix:
+            self.draw_swipes(matrix=True)
+            return
+        width=max(428,p.winfo_width())
+        cx=width/2
+        p.create_image(cx,157,image=self.controller_image)
+        positions={'↑':(113,78,12,12),'↓':(113,138,12,12),'←':(83,109,12,12),'→':(144,109,12,12),
+            '□':(412,109,12,12),'×':(448,145,12,12),'○':(483,109,12,12),'△':(448,73,12,12),
+            'Create':(157,55,11,13),'Options':(402,55,11,13),'Touchpad':(280,132,28,10),'터치패드 좌측 클릭':(231,76,29,12),'터치패드 우측 클릭':(329,76,29,12),
+            'L3':(196,184,24,22),'R3':(365,184,24,22),'PS':(280,175,12,11),'Mute':(280,212,16,10),
+            'L2':(33,-17,21,13),'L1':(99,-17,21,13),'R2':(525,-17,21,13),'R1':(458,-17,21,13)}
+        caption='Xbox 출력' if self.in_test and self.preview_mode=='xbox' else 'PC 수신' if self.in_test else '터치패드에서 드래그'
+        p.create_text(cx,18,text=caption,fill='#546783',font=('맑은 고딕',9,'bold'))
+        self.touch_bounds=(cx-77,47,cx+77,123)
+        ready=self.edit_available()
         for i,name in enumerate(BUTTONS):
             if not name:
                 self.hit_regions.append((0,0,-1,-1));continue
-            x,y,rx,ry=positions[name];x+=ox;self.hit_regions.append((x,y,rx,ry))
-            label=self.button_display(i)
-            dirty=self.button_caption(i)[2]
-            bw=36 if name in ('Touchpad','Create','Options','Mute') else 23 if name in ('L1','L2','R1','R2') else 17
-            if len(label)>12 and ' → ' in label:
-                before,after=label.split(' → ',1)
-                shown=(before if len(before)<=8 else before[:7]+'…')+' →\n'+(after if len(after)<=8 else after[:7]+'…')
-            else:shown=label if len(label)<=12 else label[:11]+'…'
-            longest=max(len(line) for line in shown.split('\n'))
-            if longest>2:bw=max(bw,min(48,longest*5+6))
-            bh=19 if '\n' in shown else 12
+            x,y,rx,ry=positions[name]
+            x=cx+(x-278)*.75;y=157+(y-169)*.75
+            self.hit_regions.append((x,y,rx,ry))
+            original,value,dirty=self.button_caption(i)
+            selected=self.inputs[i].get() and not self.in_test
+            blocked=i==16 and self.ps_enabled.get()
+            # Event positions always identify the original button, even if a
+            # different output is staged in the editor.
+            shown=original
+            if not self.in_test and (value or dirty) and i not in (8,9,10,11):
+                label=self.button_display(i)
+                if len(label)>8 and ' → ' in label:
+                    before,after=label.split(' → ',1)
+                    shown=before[:5]+' →\n'+(after if len(after)<=6 else after[:5]+'…')
+                else:shown=label if len(label)<=8 else label[:7]+'…'
+            bw=rx if i in (8,9,10,11,17,23,24) else 13 if i in (14,15,16) else 10
+            bh=13 if i in (8,9,10,11) else 10
+            if len(shown)>2:bw=max(bw,min(35,max(len(s) for s in shown.splitlines())*4+4))
+            if '\n' in shown:bh=15
+            fill,ink=self.tile_colours(i,selected,blocked,ready)
+            shape=p.create_rectangle if bw>14 or bh>13 else p.create_oval
+            shape(x-bw,y-bh,x+bw,y+bh,fill=fill,outline='#FFFFFF' if selected else '#DDE5F0',width=1,tags=(f'button-{i}',))
+            p.create_text(x,y,text=shown,fill=ink,font=('Segoe UI Symbol' if len(shown)==1 else '맑은 고딕',10 if len(shown)==1 else 8,'bold'),tags=('mapping-label',f'mapping-{i}'))
             if i in (23,24):
-                p.create_text(x,y-bh-14,text='좌 버튼' if i==23 else '우 버튼',fill='#b4f4e1',font=('맑은 고딕',9,'bold'),tags=('touch-half-title',))
-            selected=self.inputs[i].get();blocked=i==16 and self.ps_enabled.get()
-            p.create_rectangle(x-bw,y-bh,x+bw,y+bh,fill='#151b25' if blocked else '#bb7624' if self.preview_mask&(1<<i) else '#294f53' if selected else '#202c3b',outline='#44505e' if blocked else '#82e5cc' if selected else '#8899af',width=2 if selected else 1,tags=(f'button-{i}',))
-            p.create_text(x,y,text=shown,fill='#596573' if blocked else '#f0bd6c' if dirty else '#7d8795' if not self.edit_available() else '#b4f4e1' if selected else '#eef4ff',font=('Segoe UI Symbol',14 if shown in ('✕','□','△','○') else 9,'bold'),tags=('mapping-label',f'mapping-{i}'))
-            # Label boxes and visible button centres are both clickable.
-            self.hit_regions[-1]=(x,y,max(rx,bw),max(ry,bh))
-        p.create_line(ox+280,21,ox+280,121,fill='#8899af',dash=(3,3))
-        self.draw_swipes()
-        if hasattr(self,'mapping_hint'):
-            self.mapping_hint.configure(text=('장치에서 읽은 설정 · ' if self.snapshot else '장치 설정 미확인 · 다시 읽으세요. ')+ '현재 적용 동작 → 변경할 동작* · * 아직 적용하지 않은 변경')
+                p.create_text(x,y-bh-9,text='좌 버튼' if i==23 else '우 버튼',fill='#152641',font=('맑은 고딕',8,'bold'),tags=('touch-half-title',))
+            if dirty and not self.in_test:
+                p.create_oval(x+bw-4,y-bh-4,x+bw+4,y-bh+4,fill='#EF8C23',outline='#FFFFFF')
+        if not self.in_test:self.draw_swipes()
+
+    def tile_colours(self,i,selected,blocked,ready):
+        if blocked:return '#151b25','#A8B6CD'
+        if self.preview_mask&(1<<i):return '#B85100','#FFFFFF'
+        if selected:return '#205EE5','#FFFFFF'
+        return '#F5F8FC','#152641' if self.in_test or ready else '#546783'
+
+    def monitor_view(self,active):
+        self.in_test=active
+        if not self.pad.winfo_exists():return
+        if active:
+            self.editor.grid_remove()
+            self.monitor.grid(row=0,column=0,sticky='nsew')
+        else:
+            self.monitor.grid_remove()
+            self.editor.grid()
+        for widget in (self.pad_tab,self.swipe_tab,self.list_button):
+            widget.configure(state='disabled' if active else 'normal')
+        self.input_title.configure(text='입력 테스트' if active else '입력 선택')
+        self.draw_pad()
         self.draw_history(force=True)
+
     def draw_history(self,force=False):
         now=time.monotonic()
         while self.recent_inputs and now-self.recent_inputs[0][0]>=2.5:self.recent_inputs.popleft()
-        values=tuple(self.recent_inputs)
+        values=(self.preview_mask,tuple(self.recent_inputs))
         if not force and values==self.history_drawn:return
-        self.history_drawn=values;p=self.pad;p.delete('history')
-        if not values:return
-        width=220;x=max(6,p.winfo_width()-width-6);y=118
-        lines=history_lines([name for _,name in values],self.history_font.measure,width-20)
-        p.create_rectangle(x,y,x+width,y+116,fill='#202c3b',outline='#445469',tags='history')
-        p.create_text(x+10,y+14,text='최근 입력',anchor='w',fill='#82e5cc',tags='history')
-        for i,line in enumerate(lines):p.create_text(x+10,y+38+i*22,text=line,anchor='w',fill='#eef4ff',font=self.history_font,tags='history')
+        self.history_drawn=values
+        if not self.in_test:return
+        p=self.monitor
+        p.delete('history')
+        width=max(288,p.winfo_width())
+        def line(x,y,text,ink='#152641',size=10,anchor='w'):
+            p.create_text(x,y,text=text,anchor=anchor,fill=ink,font=('맑은 고딕',size,'bold'),tags='history')
+        held=[name.replace('×','✕') for i,name in enumerate(BUTTONS) if name and self.preview_mask&(1<<i)]
+        line(12,21,'현재 눌린 버튼',size=12)
+        line(width-12,21,f'{len(held)}개','#546783',anchor='e')
+        p.create_rectangle(12,51,width-12,128,fill='#FFF2DF' if held else '#F5F8FC',outline='',tags='history')
+        active=history_lines(held,self.history_font.measure,width-45,3) or ['없음']
+        for i,value in enumerate(active):
+            line(width/2,89+(i-(len(active)-1)/2)*22,value,'#964200' if held else '#546783',anchor='center')
+        line(12,163,'최근 입력',size=12)
+        line(width-12,163,'최근 2.5초','#546783',anchor='e')
+        names=[('Pico '+name if isinstance(name,PicoKey) else name) for _,name in self.recent_inputs]
+        lines=history_lines(names,self.history_font.measure,width-36)
+        for i,value in enumerate(lines or ['입력을 기다리고 있습니다.']):
+            line(16,208+i*31,value,'#205EE5' if lines else '#546783')
+
     def step_button(self,direction):
+        if self.in_test or not self.edit_available():return
+        if self.pad_mode=='스와이프':
+            base=(self.gesture&7) if self.gesture else (-1 if direction>0 else 0)
+            self.select_swipe(0x80|((base+direction)%8))
+            return
         index=(self.selected_button+direction)%len(BUTTONS)
-        while not BUTTONS[index]:index=(index+direction)%len(BUTTONS)
+        while not BUTTONS[index] or index==16 and self.ps_enabled.get():index=(index+direction)%len(BUTTONS)
         self.choose_button(index)
+
+    def pad_press(self,event):
+        self.touch_start=None
+        if self.in_test or not self.edit_available():return
+        self.pad.focus_set()
+        if self.pad_mode=='패드':
+            l,t,r,b=self.touch_bounds
+            if l<=event.x<=r and t<=event.y<=b:
+                self.touch_start=(event.x,event.y,self.snapshot,self.path)
+                return
+        self.pad_click(event)
+
+    def pad_release(self,event):
+        start,self.touch_start=self.touch_start,None
+        if not start or self.in_test or not self.edit_available():return
+        x,y,snapshot,path=start
+        if self.snapshot is not snapshot or self.path!=path:return
+        dx,dy=event.x-x,event.y-y
+        if max(abs(dx),abs(dy))<18:
+            bit=self.pad_hit(event)
+            if bit in (17,23,24) and self.pad_hit_xy(x,y)==bit:self.choose_button(bit)
+            return
+        l,_,r,_=self.touch_bounds
+        direction=(3 if dx>0 else 2) if abs(dx)>abs(dy) else (1 if dy>0 else 0)
+        self.select_swipe(0x80|direction|(4 if x>=(l+r)/2 else 0))
+
+    def pad_hit_xy(self,x,y):
+        hits=[(abs(x-a)+abs(y-b),i) for i,(a,b,rx,ry) in enumerate(self.hit_regions)
+              if abs(x-a)<=rx and abs(y-b)<=ry]
+        return min(hits)[1] if hits else None
+
     def pad_hit(self,event):
-        for i,(x,y,rx,ry) in enumerate(getattr(self,'hit_regions',[])):
-            if abs(event.x-x)<=rx and abs(event.y-y)<=ry:return i
+        return self.pad_hit_xy(event.x,event.y)
     def pad_click(self,event):
+        if self.in_test:return
         gesture=self.swipe_hit(event)
         if gesture is not None and self.edit_available():self.select_swipe(gesture);return
         i=self.pad_hit(event)
         if i==16 and self.ps_enabled.get():return
         if i is not None and self.edit_available():self.pad.focus_set();self.choose_button(i)
     def pad_hover(self,event):
+        if self.in_test:return
         button=self.pad_hit(event);gesture=self.swipe_hit(event)
         if gesture is not None and hasattr(self,'mapping_hint'):
             self.mapping_hint.configure(text=('오른쪽' if gesture&4 else '왼쪽')+' '+SWIPE_DIRECTIONS[gesture&3]+' 스와이프 → '+self.swipe_value(gesture))
         elif button is not None and hasattr(self,'mapping_hint'):
             original,value,dirty=self.button_caption(button)
-            self.mapping_hint.configure(text=self.button_display(button)+(' · 아직 적용하지 않음' if dirty else ' · 읽은/적용한 설정' if self.snapshot else ' · 장치 설정 미확인'))
+            self.mapping_hint.configure(text=original+'   ·   '+self.button_display(button)+(' · 아직 적용하지 않음' if dirty else ' · 읽은/적용한 설정' if self.snapshot else ' · 장치 설정 미확인'))
         self.pad.configure(cursor='hand2' if self.edit_available() and not (button==16 and self.ps_enabled.get()) and (button is not None or gesture is not None) else '')
     def mode_changed(self):
         self.hold.set(True)
@@ -257,6 +414,11 @@ class RemapPanel:
         if gyro:self.hold.set(False);self.replace.set(False)
         pulse=gyro or bool(self.gesture) or self.action_mode.get()=='키를 순서대로 한 번 입력'
         self.keep_original.configure(state='disabled' if pulse else 'normal')
+        if self.gesture:
+            self.action_mode.set('키를 순서대로 한 번 입력')
+            self.mode_choice.configure(state='disabled')
+        else:
+            self.mode_choice.configure(state='readonly')
     def button_label(self,button):
         original={'×':'✕','Mute':'음소거','Touchpad':'전체 클릭','터치패드 좌측 클릭':'좌측 클릭','터치패드 우측 클릭':'우측 클릭','Create':'공유','Options':'옵션'}.get(BUTTONS[button],BUTTONS[button])
         rows=[r for i,r in enumerate(self.rows) if not self.disabled&(1<<i) and int.from_bytes(r[:4],'little')==(1<<button)]
@@ -396,7 +558,7 @@ class RemapPanel:
             if chord.bit_count()<2:self.status.set('함께 누를 패드 버튼을 2개 이상 선택하세요.');return
             if not self.choose_trigger(chord,0):return
             self.selection_title.set('+'.join(n for i,n in enumerate(BUTTONS) if chord&(1<<i)))
-            win.destroy();self.status.set('이 버튼들을 함께 눌렀을 때의 동작을 아래에서 지정하세요.')
+            win.destroy();self.status.set('이 버튼들을 함께 눌렀을 때의 동작을 오른쪽에서 지정하세요.')
         ttk.Button(box,text='이 버튼 조합 선택',command=choose).grid(row=6,column=0,columnspan=5,pady=12)
     def choose_trigger(self,chord,gesture):
         if self.busy:return False
@@ -428,38 +590,50 @@ class RemapPanel:
         if not rows:return '—'
         if len(rows)!=1:return '여러개'
         return OUTPUT_LABELS.get(describe(rows[0])[1],describe(rows[0])[1])
-    def draw_swipes(self):
-        self.swipe_regions=[];p=self.pad
-        if p.winfo_width()<820:return
-        existing=set(p.find_all())
-        p.create_text(91,108,text='터치패드',fill='#a7b6c9',font=('맑은 고딕',9))
-        for row,(direction,arrow) in enumerate(((0,'↑'),(2,'←'),(3,'→'),(1,'↓'))):
-            y=139+row*51
-            for right in (False,True):
-                gesture=0x80|direction|(4 if right else 0)
-                selected=self.gesture==gesture;colour='#82e5cc' if selected else '#8293a9'
-                # Each half follows the broad top and tapered, rounded lower corners
-                # of the DualSense touchpad; the centre seam separates start regions.
-                half=[(90,y-17),(55,y-17),(49,y-15),(49,y-10),
-                      (54,y+10),(58,y+16),(64,y+17),(90,y+17)]
-                if right:half=[(180-x,yy) for x,yy in half]
-                p.create_polygon(*[v for point in half for v in point],
-                                 fill='#294f53' if selected else '#202c3b',outline=colour,width=2)
-                p.create_text(109 if right else 67,y,text=arrow,fill=colour,font=('Segoe UI Symbol',14,'bold'))
-                x=153 if right else 23;value=self.swipe_value(gesture)
-                p.create_rectangle(x-20,y-14,x+20,y+14,fill='#294f53' if selected else '#202c3b',outline=colour)
-                p.create_text(x,y,text=value if len(value)<=4 else value[:3]+'…',fill='#eef4ff' if self.edit_available() else '#7d8795',font=('Segoe UI Symbol',9,'bold'))
-                self.swipe_regions.append((gesture,92 if right else 2,y-20,175 if right else 89,y+20))
-        factor=min(1,((p.winfo_width()-self.controller_image.width())/2-8)/175)
-        for item in set(p.find_all())-existing:p.addtag_withtag('swipes',item)
-        p.scale('swipes',0,0,factor,1)
-        self.swipe_regions=[(g,x1*factor,y1,x2*factor,y2) for g,x1,y1,x2,y2 in self.swipe_regions]
+    def draw_swipes(self,matrix=False):
+        p=self.pad
+        w=max(428,p.winfo_width())
+        half=w//2
+        if matrix:
+            p.create_text(half,23,text='처음 손가락을 댄 쪽과 밀 방향을 고르세요.',fill='#546783',font=('맑은 고딕',10))
+        baseline=self.snapshot or self.edit_baseline
+        for side,title in enumerate(('왼쪽','오른쪽')):
+            ox=side*half
+            if matrix:
+                colour='#E7EFFF' if self.gesture and bool(self.gesture&4)==bool(side) else '#F1F5FA'
+                p.create_rectangle(ox+5,49,ox+half-5,87,fill=colour,outline='')
+                p.create_text(ox+half/2,68,text=title+' 시작',fill='#152641',font=('맑은 고딕',11,'bold'))
+            else:
+                p.create_text(ox+7,303,text=title,anchor='w',fill='#546783',font=('맑은 고딕',9,'bold'))
+            for direction,arrow in enumerate(('↑','↓','←','→')):
+                gesture=0x80|direction|(4 if side else 0)
+                selected=self.gesture==gesture
+                value=self.swipe_value(gesture)
+                if matrix:
+                    x1=ox+5;y1=96+direction*57;x2=ox+half-5;y2=y1+47
+                else:
+                    step=(half-59)/4
+                    x1=ox+51+step*direction;y1=288;x2=x1+step-5;y2=319
+                p.create_rectangle(x1,y1,x2,y2,outline='#205EE5' if selected else '#DDE5F0',fill='#E7EFFF' if selected or value!='—' else '#F5F8FC')
+                p.create_text(x1+24 if matrix else (x1+x2)/2,(y1+y2)/2,text=arrow,fill='#205EE5' if selected or value!='—' else '#152641',font=('Segoe UI Symbol',14,'bold'))
+                if matrix:
+                    label='미지정' if value=='—' else value
+                    p.create_text(x1+47,(y1+y2)/2,text=label if len(label)<17 else label[:15]+'…',anchor='w',fill='#205EE5' if selected else '#546783',font=('맑은 고딕',9,'bold'))
+                def records(rows,disabled):
+                    return [r for i,r in enumerate(rows) if not disabled&(1<<i) and is_swipe(r) and r[4]==gesture]
+                if records(self.rows,self.disabled)!=(records(baseline.rows,baseline.disabled) if baseline else []):
+                    p.create_oval(x2-7,y1-2,x2+1,y1+6,fill='#EF8C23',outline='#FFFFFF')
+                self.swipe_regions.append((gesture,x1,y1,x2,y2))
     def swipe_hit(self,event):
         return next((g for g,x1,y1,x2,y2 in getattr(self,'swipe_regions',[]) if x1<=event.x<=x2 and y1<=event.y<=y2),None)
     def select_swipe(self,gesture):
         if self.choose_trigger(0,gesture):
-            self.selection_title.set(('오른쪽' if gesture&4 else '왼쪽')+' 절반 · '+SWIPE_DIRECTIONS[gesture&3]+' 스와이프')
-            self.status.set('아래에서 실행할 키를 지정하세요. 한 손가락으로 밀고 떼면 한 번 실행됩니다.')
+            self.selection_title.set(self.swipe_title(gesture))
+            if self.pad_mode!='스와이프':self.show_pad('스와이프')
+            self.status.set('오른쪽에서 실행할 키를 지정하세요. 한 손가락으로 밀고 떼면 한 번 실행됩니다.')
+    @staticmethod
+    def swipe_title(gesture):
+        return ('오른쪽' if gesture&4 else '왼쪽')+' '+('↑','↓','←','→')[gesture&3]+' 스와이프'+(' · 두 손가락' if gesture&8 else '')
     def xbox_test_worker(self):
         output_gate=getattr(self.app,'output_management_reason',None)
         if callable(output_gate) and output_gate():return None
@@ -468,7 +642,7 @@ class RemapPanel:
         return None
     def start_keyboard_preview(self):
         self.keyboard_notice=''
-        try:self.keyboard_preview.start(int(self.app.root.wm_frame(),0),self.target(),lambda name:self.recent_inputs.append((time.monotonic(),name)))
+        try:self.keyboard_preview.start(int(self.app.root.wm_frame(),0),self.target(),lambda name:self.recent_inputs.append((time.monotonic(),PicoKey(name))))
         except Exception as exc:self.keyboard_notice='Pico 키보드 표시 불가: '+str(exc)
     def toggle_preview(self):
         if self.preview_timer is not None:self.stop_preview();return
@@ -476,7 +650,7 @@ class RemapPanel:
         if w is not None:
             self.recent_inputs.clear();self.start_keyboard_preview()
             try:
-                self.preview=w.preview;self.preview_mode='xbox';self.preview.start();self.preview_button.configure(text='■ 입력 테스트 종료',background='#b83b3b',foreground='white',activebackground='#d14a4a',activeforeground='white');self.update_preview()
+                self.preview=w.preview;self.preview_mode='xbox';self.preview.start();self.begin_monitor()
             except Exception as exc:self.stop_preview();self.status.set('입력 테스트 시작 실패: '+str(exc))
             return
         from task_exclusion import source_settings_blocked
@@ -495,9 +669,13 @@ class RemapPanel:
             self.app.root.focus_set()
             self.recent_inputs.clear();self.keyboard_notice=''
             self.start_keyboard_preview()
-            self.preview.start(self.target());self.preview_button.configure(text='■ 입력 테스트 종료',background='#b83b3b',foreground='white',activebackground='#d14a4a',activeforeground='white');self.update_preview()
+            self.preview.start(self.target());self.begin_monitor()
         except Exception as e:
             self.stop_preview();self.status.set(str(e))
+    def begin_monitor(self):
+        self.preview_button.configure(text='■ 입력 테스트 종료',background='#b83b3b',foreground='white',activebackground='#d14a4a',activeforeground='white')
+        self.monitor_view(True)
+        self.update_preview()
     def update_preview(self):
         self.preview_timer=None
         if self.app.closing or not self.frame.winfo_viewable():self.stop_preview();return
@@ -515,13 +693,16 @@ class RemapPanel:
             if capture is not None:capture(item[1],item[0])
         # Packet and keyboard events have separate producers; keep expiry chronological.
         self.recent_inputs=deque(sorted(self.recent_inputs,key=lambda item:item[0]),maxlen=32)
-        self.draw_history()
         mask,status=self.preview.state
         if mask!=self.preview_mask:
             changed=mask^self.preview_mask
             self.preview_mask=mask
-            for i,var in enumerate(self.inputs):
-                if changed&(1<<i):self.pad.itemconfigure(f'button-{i}',fill='#151b25' if i==16 and self.ps_enabled.get() else '#bb7624' if mask&(1<<i) else '#294f53' if var.get() else '#202c3b')
+            for i in range(len(self.inputs)):
+                if changed&(1<<i):
+                    fill,ink=self.tile_colours(i,False,i==16 and self.ps_enabled.get(),True)
+                    self.pad.itemconfigure(f'button-{i}',fill=fill)
+                    self.pad.itemconfigure(f'mapping-{i}',fill=ink)
+        self.draw_history()
         received=getattr(self.preview,'last_received',None)
         age='아직 수신 없음' if received is None else f"마지막 {'출력 변경' if xbox_test else '수신'} {max(0.,time.monotonic()-received):.1f}초 전"
         hint=status+' · '+age+' · 최근 입력은 2.5초 후 사라집니다.'+(' · '+(self.keyboard_notice or self.keyboard_preview.error) if self.keyboard_notice or self.keyboard_preview.error else ' · Pico 키보드 입력 포함')
@@ -549,9 +730,9 @@ class RemapPanel:
         except Exception as exc:errors.append(str(exc))
         if self.preview_mode=='xbox':self.preview=self.device_preview
         self.preview_mode='device';self.preview_mask=0
-        if hasattr(self,'preview_button') and self.preview_button.winfo_exists():self.preview_button.configure(text='입력 테스트 시작',background='#263445',foreground='white',activebackground='#35475c',activeforeground='white')
-        if hasattr(self,'preview_hint') and self.preview_hint.winfo_exists():self.preview_hint.configure(text='패드의 버튼을 클릭하여 아래에서 설정하세요.')
-        if hasattr(self,'pad') and self.pad.winfo_exists():self.draw_pad()
+        if hasattr(self,'preview_button') and self.preview_button.winfo_exists():self.preview_button.configure(text='입력 테스트 시작',background='#205EE5',foreground='white',disabledforeground='#ECF3FF',activebackground='#154CC3',activeforeground='white')
+        if hasattr(self,'preview_hint') and self.preview_hint.winfo_exists():self.preview_hint.configure(text='패드의 버튼을 클릭하여 오른쪽에서 설정하세요.')
+        if getattr(self,'in_test',False):self.monitor_view(False)
         if errors:
             from remap_diagnostics import log
             text='입력 테스트 정리 미완료: '+' · '.join(errors);self.status.set(text);log(text)
@@ -623,17 +804,30 @@ class RemapPanel:
         self.key_entry.configure(state='readonly' if keyboard else 'disabled')
         self.key_hint.configure(text='입력칸을 클릭하고 원하는 키를 누르세요 · 조합은 함께 누르기 · 최대 4키' if keyboard else 'Pico에서 자이로 제어 · 원래 버튼 입력은 유지' if self.output.get() in GYRO_OUTPUTS else '선택한 게임패드·마우스 동작으로 변경합니다.')
     def help(self):
-        messagebox.showinfo('버튼 설정 안내','1. Pico 2 W에서 읽기를 누릅니다.\n2. 패드 그림의 버튼을 고르고 아래에서 실행할 키를 지정합니다.\n3. Pico 2 W에 적용을 누릅니다.\n\n기본 키 지정: 누르는 동안 유지하고 떼면 해제합니다.\n키보드 조합: CTRL+Q처럼 함께 입력할 키를 지정합니다(최대4키).\n키를 순서대로 한 번 입력: 지정한 키를 순서대로 누르고 해제합니다. 시간 간격·반복 편집은 없습니다. 원래 버튼도 전달됩니다.\n터보: 패드 그림에서 원본 버튼을 고르고 아래 터보 옵션을 켜세요. Xbox 호환 모드에서만 작동하며 앱 종료 시 초기화됩니다.\n\n여러 패드 버튼 함께 누르기: L1+✕처럼 입력 조건을 만듭니다.\n터치패드 클릭: 패드 그림의 좌측 클릭 / 우측 클릭을 따로 지정합니다. 손가락이 처음 닿은 위치를 사용하며 중앙은 좌우 판정에서 제외됩니다. 전체 클릭은 기존 공통 설정입니다.\n터치패드: 왼쪽 그림에서 시작할 절반과 화살표를 고르고 실행할 키를 지정합니다. 한 손가락으로 클릭하지 않고 밀었다 떼세요.\n\n입력 테스트는 PC가 받은 패드 버튼만 주황색으로 표시합니다. Pico에서 숨긴 원래 버튼과 키보드 출력은 보이지 않습니다. 테스트 종료/탭 이동 시 감시를 멈춥니다.\n프리셋을 선택하면 그림에 표시되며, 장치 적용은 별도입니다.\n회색 컨트롤은 현재 편집·적용할 수 없는 상태입니다. 오디오를 정지하고 Pico 2 W에서 다시 읽으세요.',parent=self.app.root)
+        messagebox.showinfo('버튼 설정 안내',
+            '1. Studio 장치를 확인하고 리맵 다시 읽기를 누르세요.\n'
+            '2. 패드나 스와이프에서 입력을 고른 뒤 오른쪽에 실행할 동작을 정하세요.\n'
+            '3. 임시 적용 또는 Pico에 저장을 누르세요. PC 프리셋에만 저장하면 장치에 반영되지 않습니다.\n\n'
+            '기본 키는 누르는 동안 유지됩니다. 키보드 조합은 CTRL+Q처럼 최대 네 키를 함께 누릅니다.\n'
+            '패드 키 조합은 한 버튼으로 여러 버튼을 입력합니다. 반대로 여러 패드 버튼 함께 누르기는 '
+            'L1과 ✕를 함께 눌렀을 때의 동작을 지정합니다.\n'
+            '터보·토글은 Xbox 호환 모드에서만 작동하며 앱 종료 시 초기화됩니다.\n\n'
+            '터치패드 좌우 클릭은 처음 닿은 위치를 사용하며 중앙은 좌우 판정에서 제외됩니다. 전체 클릭은 공통 설정입니다.\n'
+            '스와이프는 왼쪽 또는 오른쪽에서 한 손가락을 클릭 없이 밀고 떼면 한 번 실행됩니다. '
+            '그림의 터치패드를 드래그하거나 해당 화살표를 눌러 설정하세요.\n\n'
+            '입력 테스트는 PC가 받은 버튼이나 Xbox로 전달한 버튼을 주황색으로 표시합니다. '
+            'Pico의 키보드 입력도 식별할 수 있으면 최근 입력에 포함합니다. 테스트 종료나 탭 이동 시 감시를 멈춥니다.\n'
+            '회색 항목은 현재 편집할 수 없습니다. 장치 연결과 오디오 실행 상태를 확인하세요.',parent=self.app.root)
 
     def toggle_advanced(self):
         win=self.dialog('settings','저장할 버튼 설정 목록')
         if win is None:return
         self.advanced=win;win.geometry('690x540')
         box=ttk.Frame(win,padding=16);box.pack(fill='both',expand=True)
-        ttk.Label(box,text='설정을 선택하고 이 창을 닫으면 아래 편집기에서 바꿀 수 있습니다.').pack(anchor='w')
-        style=ttk.Style();style.configure('Remap.Treeview',background='#18212e',fieldbackground='#18212e',foreground='#eef4ff',rowheight=26)
-        style.configure('Remap.Treeview.Heading',background='#293546',foreground='#eef4ff')
-        style.map('Remap.Treeview',background=[('selected','#294f53')],foreground=[('selected','#b4f4e1')])
+        ttk.Label(box,text='설정을 선택하고 이 창을 닫으면 동작 편집에서 바꿀 수 있습니다.').pack(anchor='w')
+        style=ttk.Style();style.configure('Remap.Treeview',background='#FFFFFF',fieldbackground='#FFFFFF',foreground='#152641',rowheight=26)
+        style.configure('Remap.Treeview.Heading',background='#F1F5FA',foreground='#152641')
+        style.map('Remap.Treeview',background=[('selected','#E7EFFF')],foreground=[('selected','#205EE5')])
         listing=ttk.Treeview(box,style='Remap.Treeview',columns=('on','input','output'),show='headings',height=12,selectmode='browse');self.advanced_list=listing
         for key,title,width in [('on','켜짐',55),('input','입력',375),('output','출력',190)]:listing.heading(key,text=title);listing.column(key,width=width,minwidth=45)
         for i,r in enumerate(self.rows):listing.insert('','end',iid=str(i),values=('✓' if not self.disabled&(1<<i) else '—',*describe(r)))
@@ -645,8 +839,7 @@ class RemapPanel:
         ttk.Button(box,text='선택 완료',command=win.destroy).pack(anchor='e',pady=10)
     def refresh_presets(self):
         for i,b in enumerate(self.preset_buttons):
-            slot=self.preset_store.slots[i]
-            b.configure(text=f'{i+1}  '+(slot['name'] if slot else '빈 프리셋'),style='Selected.TButton' if i==self.preset_index else 'TButton')
+            b.configure(text=f'{i+1:02}',style='Selected.TButton' if i==self.preset_index else 'TButton')
     def choose_preset(self,index):
         previous=(self.preset_index,self.preset_name.get())
         self.preset_index=index;slot=self.preset_store.slots[index]
@@ -739,6 +932,7 @@ class RemapPanel:
                 enable_tree(widget,enabled)
         editor_ready=ready and not self.ps_edit_blocked() and row_editable
         enable_tree(self.editor,editor_ready)
+        self.help_button.configure(state='normal')
         enable_tree(self.bottom,ready)
         self.revert_button.configure(state='normal' if draft_ready else 'disabled')
         self.ps_check.configure(state='normal' if ready and not self.pending_keyboard else 'disabled')
@@ -750,11 +944,11 @@ class RemapPanel:
             if button is not None and button.winfo_exists():button.configure(state='normal' if target is not None and not busy else 'disabled')
         self.save_preset_button.configure(state='normal' if draft_ready and not self.pending_keyboard else 'disabled')
         for button in self.preset_buttons:button.configure(state='normal' if preset_ready else 'disabled')
-        self.preview_button.configure(state='normal' if preview_ready else 'disabled')
+        self.preview_button.configure(state='normal' if preview_ready else 'disabled',background=('#b83b3b' if self.preview_timer is not None else '#205EE5') if preview_ready else '#788BA8')
         if editor_ready:self.output_changed();self.mode_changed()
         if not preview_ready and self.preview_timer is not None:self.stop_preview()
         if self.preview_timer is None:
-            self.preview_hint.configure(text='Xbox 출력 버튼과 Pico 키보드 입력을 확인할 수 있습니다.' if self.xbox_test_worker() is not None else '입력 테스트: 오디오햅틱을 정지하면 시작할 수 있습니다.' if self.app.engine else 'Studio 작업이 끝난 뒤 입력 테스트를 시작하세요.' if busy else 'Pico 2 W에서 읽으면 버튼을 선택하고 설정할 수 있습니다.' if not ready else '패드의 버튼을 클릭하여 아래에서 설정하세요.')
+            self.preview_hint.configure(text='Xbox 출력 버튼과 Pico 키보드 입력을 확인할 수 있습니다.' if self.xbox_test_worker() is not None else '입력 테스트: 오디오햅틱을 정지하면 시작할 수 있습니다.' if self.app.engine else 'Studio 작업이 끝난 뒤 입력 테스트를 시작하세요.' if busy else 'Pico 2 W에서 읽으면 버튼을 선택하고 설정할 수 있습니다.' if not ready else '패드의 버튼이나 스와이프를 선택하고 오른쪽에서 동작을 설정하세요.')
     def refresh(self):
         selected=self.table.selection()
         self.table.delete(*self.table.get_children())
@@ -780,6 +974,7 @@ class RemapPanel:
         self.keys.set(keys_text(r[7:11]));self.label.set(r[19:35].split(b'\0')[0].decode('ascii',errors='replace'))
         self.output.set(OUTPUTS[r[17]] if r[17]<len(OUTPUTS) else 'Keyboard')
         self.selection_title.set(describe(r)[0].replace('×','✕').replace('Mute','음소거')+('' if self.gesture else ' 버튼') if r!=EMPTY else BUTTONS[self.selected_button]+' 버튼')
+        if self.gesture:self.selection_title.set(self.swipe_title(self.gesture))
         output=describe(r)[1]
         self.mapping_summary.set(OUTPUT_LABELS.get(output,output) if r!=EMPTY and not self.disabled&(1<<i) else '기본 동작')
         from pad_combo import tagged,group_indices,valid_group
@@ -982,6 +1177,7 @@ class RemapPanel:
             if not path_for(path).exists() or load(path).get('phase') not in ('saving','committed'):
                 self.status.set('재시도할 Pico 저장 기록이 없습니다.');return
             if not messagebox.askyesno('실패한 저장 재시도','현재 화면 편집값 대신, 실패 당시 기록된 리맵을 Pico에 저장할까요?\n다른 설정으로 바뀌었다면 덮어쓰지 않고 중단합니다.',parent=self.app.root):return
+            if self.target()!=path:raise ValueError('확인하는 동안 선택 장치가 바뀌었습니다. 다시 조회하세요.')
             backup=self.app.store.path.parent/'remap_backups'
             live=bool(getattr(getattr(getattr(self.app,'xbox',None),'worker',None),'alive',False))
             def work():

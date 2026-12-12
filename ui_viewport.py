@@ -68,6 +68,16 @@ class Viewport:
     def layout(self):
         self.pending=None
         if not self.canvas.winfo_exists():return
+        # Notebook normally reserves the largest hidden page, even in another
+        # output mode. Follow just the visible page without resize polling.
+        pages=getattr(self,'pages',None)
+        if pages is not None and pages.winfo_exists() and pages.select():
+            page=pages.nametowidget(pages.select())
+            size=page.winfo_reqwidth(),page.winfo_reqheight()
+            if size!=getattr(self,'page_size',None):
+                self.page_size=size
+                pages.configure(width=size[0],height=size[1])
+                self.schedule()
         w=max(self.canvas.winfo_width(),self.body.winfo_reqwidth())
         h=max(self.canvas.winfo_height(),self.body.winfo_reqheight())
         self.holder.columnconfigure(0,minsize=self.canvas.winfo_width())
@@ -88,6 +98,7 @@ class Viewport:
     def reveal(self,event):
         widget=event.widget
         if widget==self.window or widget.winfo_toplevel()!=self.window:return
+        if not str(widget).startswith(str(self.body)+'.'):return
         try:
             x=widget.winfo_rootx()-self.body.winfo_rootx();y=widget.winfo_rooty()-self.body.winfo_rooty()
             for position,length,total,view,move in ((x,widget.winfo_width(),self.body.winfo_width(),self.canvas.xview,self.canvas.xview_moveto),(y,widget.winfo_height(),self.body.winfo_height(),self.canvas.yview,self.canvas.yview_moveto)):

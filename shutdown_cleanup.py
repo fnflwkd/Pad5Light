@@ -4,7 +4,63 @@ import queue
 from tkinter import messagebox
 from pathlib import Path
 import os
+import time
+from collections import deque
 from driver_state import atomic_json
+
+class ShutdownTrace:
+    """Write changed shutdown stages to the existing bounded remap log off Tk."""
+    def __init__(self):
+        self.pending = deque(maxlen=64)
+        self.lock = threading.Lock()
+        self.writer = None
+        self.last = None
+        self.started = time.perf_counter()
+
+    def record(self, stage, detail=''):
+        if (stage, detail) == self.last:
+            return
+        self.last = stage, detail
+        now = time.perf_counter()
+        if stage == 'close_requested':
+            self.started = now
+        message = f'shutdown phase={stage} elapsed_ms={(now-self.started)*1000:.1f} {detail}'
+        if stage in ('resource_barrier', 'waiting', 'worker_cleanup', 'mainloop_return'):
+            threads = (f'{t.name}/{t.native_id}' for t in threading.enumerate() if t.name != 'shutdown-log')
+            message += ' threads=' + ','.join(threads)
+        with self.lock:
+            self.pending.append(message.rstrip())
+            if self.writer is None:
+                writer = threading.Thread(target=self._write, name='shutdown-log', daemon=True)
+                writer.start()
+                self.writer = writer
+
+    def _write(self):
+        from remap_diagnostics import log
+        while True:
+            with self.lock:
+                if not self.pending:
+                    self.writer = None
+                    return
+                message = self.pending.popleft()
+            log(message)
+
+    def flush_after_mainloop(self):
+        # Only this best-effort diagnostic writer has a bounded final wait.
+        with self.lock:
+            writer = self.writer
+        if writer is not None:
+            writer.join(.5)
+
+def shutdown_phase(app, stage, detail=''):
+    trace = getattr(app, 'shutdown_trace', None)
+    if trace is not None:
+        try:
+            log = getattr(app, 'xinput_log', None)
+            if log is not None:
+                detail = (detail + ' ' + log.shutdown_detail()).strip()
+            trace.record(stage, detail)
+        except Exception:pass  # Logging cannot suppress a stop, retry or destroy.
 
 def record_failure(error):
     path=Path(os.environ['LOCALAPPDATA'])/'DS5Light'/'logs'/'shutdown-error.json'

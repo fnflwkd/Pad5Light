@@ -178,15 +178,29 @@ void vigem_free(PVIGEM_CLIENT vigem)
 	}
 }
 
+#ifdef DS5LIGHT_TESTING
+#include "TestConnectIo.h"
+#endif
+
 VIGEM_ERROR vigem_connect(PVIGEM_CLIENT vigem)
 {
+#ifdef DS5LIGHT_TESTING
+	// Keep the test DLL entirely off the real bus, including the healthy case.
+	const auto SetupDiGetClassDevs = test_connect::list;
+	const auto SetupDiEnumDeviceInterfaces = test_connect::enumerate;
+	const auto SetupDiGetDeviceInterfaceDetail = test_connect::detail;
+	const auto SetupDiDestroyDeviceInfoList = test_connect::destroy;
+	const auto malloc = test_connect::allocate;
+	const auto CreateFile = test_connect::open;
+	const auto ds5_ioctl = test_connect::version;
+#endif
 	if (!vigem)
 		return VIGEM_ERROR_BUS_INVALID_HANDLE;
 
 	SP_DEVICE_INTERFACE_DATA deviceInterfaceData = { 0 };
 	deviceInterfaceData.cbSize = sizeof(deviceInterfaceData);
 	DWORD memberIndex = 0;
-	DWORD requiredSize = 0;
+	DWORD failure = ERROR_SUCCESS;
 	auto error = VIGEM_ERROR_BUS_NOT_FOUND;
 
 	// check for already open handle as re-opening accidentally would destroy all live targets
@@ -201,6 +215,8 @@ VIGEM_ERROR vigem_connect(PVIGEM_CLIENT vigem)
 		nullptr,
 		DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
 	);
+	if (deviceInfoSet == INVALID_HANDLE_VALUE || !deviceInfoSet)
+		return VIGEM_ERROR_WINAPI;
 
 	// enumerate device instances
 	while (SetupDiEnumDeviceInterfaces(
@@ -211,11 +227,27 @@ VIGEM_ERROR vigem_connect(PVIGEM_CLIENT vigem)
 		&deviceInterfaceData
 	))
 	{
-		// get required target buffer size
-		SetupDiGetDeviceInterfaceDetail(deviceInfoSet, &deviceInterfaceData, nullptr, 0, &requiredSize, nullptr);
+		// Pad5Light: only the documented sizing failure supplies a usable
+		// length. Never reuse the previous interface's allocation size.
+		DWORD requiredSize = 0;
+		const BOOL sized = SetupDiGetDeviceInterfaceDetail(
+			deviceInfoSet, &deviceInterfaceData, nullptr, 0, &requiredSize, nullptr);
+		const DWORD result = sized ? ERROR_INVALID_DATA : GetLastError();
+		if (result != ERROR_INSUFFICIENT_BUFFER || requiredSize < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA))
+		{
+			failure = (result == ERROR_INSUFFICIENT_BUFFER || !result) ? ERROR_INVALID_DATA : result;
+			error = VIGEM_ERROR_WINAPI;
+			break;
+		}
 
 		// allocate target buffer
 		const auto detailDataBuffer = static_cast<PSP_DEVICE_INTERFACE_DETAIL_DATA>(malloc(requiredSize));
+		if (!detailDataBuffer)
+		{
+			failure = ERROR_NOT_ENOUGH_MEMORY;
+			error = VIGEM_ERROR_WINAPI;
+			break;
+		}
 		detailDataBuffer->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA);
 
 		// get detail buffer
@@ -292,6 +324,7 @@ VIGEM_ERROR vigem_connect(PVIGEM_CLIENT vigem)
 	}
 
 	SetupDiDestroyDeviceInfoList(deviceInfoSet);
+	if (failure) SetLastError(failure);
 
 	return error;
 }

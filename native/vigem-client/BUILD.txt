@@ -22,7 +22,10 @@ Changes:
   Connect/add/remove/update share it; all update completion failures propagate.
 - DS5Light uses Xbox only: unused DS4 functions, thread/event fields and the
   DS4 target table are removed. DS4/async-add/old unregister exports are absent.
-- TestNotificationIo.h is compiled ONLY into a separate work/ test DLL. The
+- Pad5Light checks SetupAPI list creation, the detail sizing result and the
+  allocation before writing cbSize. Failed probes return a Win32 error and
+  release the device information set.
+- TestConnectIo.h and TestNotificationIo.h compile ONLY into a work/ test DLL. The
   production DLL has no test exports. Tests use real Windows threads/events and
   ctypes callbacks but never open a driver.
 

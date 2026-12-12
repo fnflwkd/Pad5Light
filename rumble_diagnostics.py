@@ -15,6 +15,7 @@ LIMIT = 24000
 MATCH_MS = 150
 _faults = deque(maxlen=64)
 _fault_lock = threading.Lock()
+_fault_file_lock = threading.Lock()
 
 
 def describe_error(exc):
@@ -47,13 +48,21 @@ def publish_fault(route, target, fault):
     if rec and route == rec.route and target == rec.target:
         with rec.lock:
             if not rec.closed:
-                rec.mark('backend_fault', fault=fault)
+                if fault.get('stage') == 'cleanup_result':
+                    rec.mark('backend_cleanup', cleanup=fault)
+                else:
+                    rec.mark('backend_fault', fault=fault)
 
 
 def flush_faults(directory):
+    # Manual export and the desktop's periodic writer must see the same order.
+    with _fault_file_lock:
+        _flush_faults(directory)
+
+
+def _flush_faults(directory):
     from driver_state import atomic_json
     import json
-    # Called on Tk, never on the time-sensitive capture/HID workers.
     with _fault_lock:
         if not _faults:
             return
@@ -76,7 +85,14 @@ def flush_faults(directory):
                 continue
             if 'discovery' in previous:
                 report['discovery'] = previous['discovery']
-            errors = previous.get('errors', []) if previous.get('session')==fault['session'] else []
+            same_session = previous.get('session') == fault['session']
+            if fault.get('stage') == 'cleanup_result':
+                if same_session:
+                    atomic_json(path, dict(previous, cleanup=fault))
+                continue
+            if same_session and 'cleanup' in previous:
+                report['cleanup'] = previous['cleanup']
+            errors = previous.get('errors', []) if same_session else []
             # Preserve the first failure as well as recent cleanup retries.
             if not isinstance(errors,list):
                 errors = []
@@ -89,8 +105,48 @@ def flush_faults(directory):
             raise
 
 
+class FaultWriter:
+    """One automatic write at a time, including errors arriving during Stop."""
+    def __init__(self, directory):
+        self.directory = directory
+        self.thread = None
+        self.error = None
+
+    def poll(self, closing):
+        if self.thread is not None and self.thread.is_alive():
+            return True
+        with _fault_lock:
+            pending = bool(_faults)
+        if not pending or closing and self.error:
+            return False
+
+        def write():
+            try:flush_faults(self.directory)
+            except Exception as exc:self.error = exc
+
+        self.error = None
+        try:
+            self.thread = threading.Thread(target=write, name='hid-fault-save', daemon=False)
+            self.thread.start()
+        except Exception as exc:
+            self.error = exc
+            return False
+        return True
+
+
 def utc_ms():
     return time.time_ns() // 1_000_000
+
+
+def record_sent(route, target, signature):
+    """A diagnostic failure after HID write must never block neutral or disable."""
+    rec = active
+    if rec is not None and rec.route == route and rec.target == target:
+        try:
+            rec.sent(signature)
+        except Exception:
+            if isinstance(rec, Recording):
+                rec.signature_errors += 1
 
 
 class Recording:
@@ -105,6 +161,7 @@ class Recording:
         self.observed = []
         self.events = []
         self.overflow = 0
+        self.signature_errors = 0
         self.lock = threading.Lock()
         self.closed = False
         self.observer = 'off'
@@ -132,11 +189,16 @@ class Recording:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 text=True, encoding='ascii', creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError as exc:
-            self.observer = f'helper_unavailable:{exc.winerror}'
+            self.observer = f'helper_unavailable:{getattr(exc, "winerror", None) or exc.errno}'
             return
         self.observer = 'starting'
-        self.thread = threading.Thread(target=self._read, daemon=True)
-        self.thread.start()
+        try:
+            reader = threading.Thread(target=self._read, name='rumble-usb-reader', daemon=False)
+            reader.start()
+        except Exception:
+            self.observer = 'reader_start_failed'
+            raise
+        self.thread = reader  # Only a successfully started reader is joinable.
 
     def _read(self):
         try:
@@ -159,15 +221,36 @@ class Recording:
         except (OSError, ValueError):
             self.observer = 'helper_read_failed'
         finally:
-            self.process.wait()
-            if self.observer in ('starting', 'observing'):
-                self.observer = 'helper_incomplete'
+            try:
+                result = self.process.wait()
+            except OSError:
+                self.observer = 'helper_exit_unconfirmed'
+            else:
+                if self.observer in ('starting', 'observing') or (result and self.observer == 'finished'):
+                    self.observer = 'helper_incomplete'
 
     def finish(self):
         with self.lock:
             self.closed = True
         if self.process and not self.process.stdin.closed:
             self.process.stdin.close()  # EOF asks the helper to flush and stop its own ETW session.
+
+    def finish_observer(self):
+        """Off Tk. Retain the child until its output drains and exit is confirmed."""
+        self.finish()
+        if self.thread is not None:
+            self.thread.join()
+        child = self.process
+        if child is not None:
+            if not child.stdout.closed:
+                # If reader creation failed, EOF still triggers a final flush.
+                # Drain it to avoid a full stdout pipe blocking the child's exit.
+                with child.stdout as stream:
+                    for _ in stream:
+                        pass
+            if child.wait() is None:
+                raise RuntimeError('USB 관찰 도우미 종료 미확인')
+            self.process = None
 
     def report(self):
         # Call after finish() and observer thread completion, without holding the audio writer.
@@ -235,6 +318,7 @@ class Recording:
                     pid=self.target.get('pid', 0x2502 if self.route=='apex6pro' else 0x2009),
                     settings=self.settings, started_utc_ms=self.start, events=self.events,
                     app_writes_per_second=bins, app_writes_dropped=self.overflow,
+                    app_write_record_errors=self.signature_errors,
                     observer=self.observer, counters=self.counters,
                     candidate_counts=dict(Counter(row[2] for row in self.observed)),
                     binding=('unique_waveform_match' if len(candidates)==1 else

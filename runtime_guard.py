@@ -16,6 +16,7 @@ class RuntimeGuard:
         if pid and self.process is None:raise RuntimeError('Process identity unavailable')
         if expected_process is not None and self.process!=expected_process:raise RuntimeError('Selected process changed before capture startup')
         self.identity=None;self.output=None;self.input=None;self.expected_input=None
+        self._probe_inputs={}
         self.ah=None;self.last_ah=None;self.profile=None;self.connection='unknown'
         self.error=None;self.revision=0;self.monitor=None;self.closed=threading.Event()
         self.reconnect_waiting=threading.Event()
@@ -123,19 +124,29 @@ class RuntimeGuard:
         if self.expected_input is not None and key!=self.expected_input:
             raise RuntimeError('Explicit capture selection changed; select and start again')
         self.expected_input=key
-    def before_input(self,row,channels,rate):
+    def before_input(self,row,channels,rate,*,probe=False,prospective_output=None):
+        """Validate each temporary AUTO stream. Bind only the selected stream."""
         self.check()
         if self.pid:
+            if probe:raise RuntimeError('Cannot probe device inputs in process capture mode')
             if process_identity(self.pid)!=self.process:raise RuntimeError('Process identity changed')
             return
         key=self._input_key(row,channels,rate)
         if self.expected_input is not None and key!=self.expected_input:
             raise RuntimeError('Explicit capture endpoint or format changed before open; select and start again')
         if self.input is not None and key!=self.input:raise RuntimeError('Capture endpoint or format changed; select and start again')
-        self._check_feedback(key,self.output)
+        # The bridge may recreate PortAudio while waiting for the dongle, even
+        # between a successful scan and the first full stream open.
+        if probe:
+            self._probe_inputs[row['index']]=key
+        elif self._probe_inputs and key!=self._probe_inputs.get(row['index']):
+            raise RuntimeError('AUTO capture endpoint or format changed after probe; select and start again')
+        self._check_feedback(key,self.output or prospective_output)
         if channels==8 and (not row.get('endpoint_id') or row.get('mix_channels')!=8 or row.get('channel_mask')!=0x63f):
             raise RuntimeError('7.1 layout unconfirmed/unsupported; select a verified 0x63f endpoint')
-        self.input=key
+        if not probe:
+            self.input=key
+            self._probe_inputs.clear()
     def watch(self):
         while not self.closed.wait(2) and not self.stop.is_set():
             if self.reconnect_waiting.is_set():continue

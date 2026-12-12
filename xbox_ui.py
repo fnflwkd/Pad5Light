@@ -25,6 +25,7 @@ class XboxUI:
         self.log_path=Path(os.environ['LOCALAPPDATA'])/'DS5Light'/'logs'/('xbox-'+uuid.uuid4().hex+'.log')
         self.worker.report=self.report_progress
         self.start_requested=False;self.cancel=threading.Event();self.dialog=None;self.pending_path=None
+        self.job_thread=None;self.job_result=None;self.shutdown_generation=0
         self.logs=deque(maxlen=300);self.log_revision=0;self.rendered_revision=-1;self.operation_started=None
         ttk.Style().configure('Xbox.Accent.TButton',padding=(6,0),font=('맑은 고딕',9))
         self.button=ttk.Button(parent,text='Xbox 360 호환 모드 · OFF',command=self.open,style='Xbox.Accent.TButton')
@@ -76,7 +77,7 @@ class XboxUI:
         else:
             self.tools_body.pack(fill='x');self.tools_toggle.configure(text='▾ 보조 도구 · 문제가 있을 때')
 
-    def submit(self,kind,fn):
+    def submit(self,kind,fn,*,cancel=None):
         output_gate=getattr(self.app,'output_management_reason',None)
         if callable(output_gate) and not kind.startswith('close_'):
             reason=output_gate()
@@ -86,6 +87,9 @@ class XboxUI:
         from task_exclusion import recovery_busy
         if recovery_busy(self.app) and not kind.startswith('close_'):
             self.start_requested=False;self.worker.status='연결 복구 완료 후 다시 시도하세요.';return
+        if not kind.startswith('close_'):
+            cancel=cancel if cancel is not None else threading.Event()
+            self.cancel=cancel
         self.busy=True
         self.operation_started=time.monotonic();self.latest_progress=self.worker.status
         if kind in DRIVER_MUTATIONS and device_work_active(self.app):
@@ -96,17 +100,29 @@ class XboxUI:
         except Exception as exc:
             self.jobs.put((kind,None,RuntimeError('입력 감시 종료 실패: '+str(exc))));return
         def work():
-            try:self.jobs.put((kind,fn(),None))
+            try:
+                if cancel is not None and cancel.is_set():raise DriverCancelled('작업을 취소했습니다.')
+                self.jobs.put((kind,fn(),None))
             except Exception as exc:self.jobs.put((kind,None,exc))
-        try:threading.Thread(target=work,daemon=True).start()
+        try:
+            self.job_thread=threading.Thread(target=work,name='DS5Light-Xbox-'+kind,daemon=True)
+            self.job_thread.start()
         except Exception as exc:self.jobs.put((kind,None,RuntimeError('작업 시작 실패: '+str(exc))))
+
+    def _submit_cancellable(self,kind,action):
+        cancel=threading.Event()
+        self.submit(kind,lambda:action(cancel),cancel=cancel)
+
+    def _confirm_management(self,*args,**kwargs):
+        generation=getattr(self,'shutdown_generation',0)
+        return messagebox.askyesno(*args,**kwargs) and generation==getattr(self,'shutdown_generation',0)
     def enable(self):
         if self.busy or self.worker.alive or self.app.closing:return
         from task_exclusion import recovery_busy
         if recovery_busy(self.app):self.worker.status='연결 복구 완료 후 Xbox를 켜 주세요.';return
         panel=self.app.studio_window;index=panel.device.current()
         if panel.busy or self.app.remap_panel.busy:
-            messagebox.showinfo('Xbox 360','장치 설정 작업이 끝난 뒤 켜 주세요.',parent=self.dialog);return
+            messagebox.showinfo('Xbox 360','장치 설정 작업이 끝난 뒤 켜 주세요.',parent=self.app.root);return
         if not 0<=index<len(panel.paths):
             self.worker.status='선택된 Pico가 없습니다. 연결 확인·설정 읽기로 장치를 먼저 선택하세요.'
             return
@@ -148,12 +164,12 @@ class XboxUI:
     def report_progress(self,text):self.jobs.put(('progress',text,None))
     def remove_driver(self):
         if self.busy or self.worker.alive or self.app.closing:return
-        if not messagebox.askyesno('ViGEmBus 드라이버 제거',
+        if not XboxUI._confirm_management(self,'ViGEmBus 드라이버 제거',
             'ViGEmBus 1.22.0 드라이버를 제거할까요?\nDSX·DS4Windows 등 이 드라이버를 사용하는 다른 앱의 가상패드도 사용할 수 없게 됩니다. 해당 앱을 종료해 주세요.\n\n관리자 승인과 재부팅이 필요할 수 있습니다. DS5Light와 기존 오디오햅틱 설정은 삭제하지 않습니다.',
             parent=self.app.root,default=messagebox.NO):return
         self.pending_path=None;self.worker.status='드라이버 제거 중'
         self.record('사용자가 드라이버 제거에 동의했습니다.')
-        self.submit('uninstall',lambda:self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress,action='uninstall'))
+        self._submit_cancellable('uninstall',lambda cancel:self.install_component(consented=True,cancel=cancel,progress=self.report_progress,action='uninstall'))
     def check_hidhide(self,standalone=False):
         self.worker.status='ViGEmBus 확인 완료 · HidHide 확인 중'
         self.submit('hide_driver_probe' if standalone else 'hide_probe',self.probe_hiding)
@@ -172,31 +188,31 @@ class XboxUI:
     def set_updater(self,enabled):
         if enabled:raise ValueError('업데이터 자동 실행은 지원하지 않습니다.')
         if self.busy or self.worker.alive or self.app.closing:return
-        if not messagebox.askyesno('업데이터 자동 실행 끄기 (권장)','업데이터 자동 실행을 끌까요? (권장)\n끄면 필요할 때 업데이트 확인 버튼으로만 실행합니다.\n\n예: 자동 실행 끄기 · 관리자 승인(UAC) 필요\n아니요: 현재 설정 유지 · Xbox 모드 사용 가능\n\n다른 앱도 사용하는 HidHide 공용 설정입니다.',parent=self.app.root,default=messagebox.NO):return
-        self.submit('updater_off',lambda:self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress,action='disable_updater',component='hidhide'))
+        if not XboxUI._confirm_management(self,'업데이터 자동 실행 끄기 (권장)','업데이터 자동 실행을 끌까요? (권장)\n끄면 필요할 때 업데이트 확인 버튼으로만 실행합니다.\n\n예: 자동 실행 끄기 · 관리자 승인(UAC) 필요\n아니요: 현재 설정 유지 · Xbox 모드 사용 가능\n\n다른 앱도 사용하는 HidHide 공용 설정입니다.',parent=self.app.root,default=messagebox.NO):return
+        XboxUI._submit_cancellable(self,'updater_off',lambda cancel:self.install_component(consented=True,cancel=cancel,progress=self.report_progress,action='disable_updater',component='hidhide'))
     def check_updates(self):
         if self.busy or self.worker.alive or self.app.closing:return
         if device_work_active(self.app):
             messagebox.showinfo('업데이트 대기','배터리·프로필·리맵 작업 완료를 기다리고 오디오·입력 테스트를 정지한 뒤 업데이트하세요.',parent=self.app.root);return
-        if not messagebox.askyesno('HidHide 업데이트 확인','공식 업데이터를 이번에만 실행합니다. 인터넷으로 업데이트를 확인하고, 설치 여부는 열린 창에서 선택합니다.\n실행 전후 자동 실행 등록을 해제하며 관리자 승인이 필요할 수 있습니다.\n업데이트 창을 닫고 정리가 끝날 때까지 기다려 주세요.\n\n업데이트를 확인할까요?',parent=self.app.root,default=messagebox.NO):return
-        self.submit('updater_check',lambda:self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress,action='check_update',component='hidhide'))
+        if not XboxUI._confirm_management(self,'HidHide 업데이트 확인','공식 업데이터를 이번에만 실행합니다. 인터넷으로 업데이트를 확인하고, 설치 여부는 열린 창에서 선택합니다.\n실행 전후 자동 실행 등록을 해제하며 관리자 승인이 필요할 수 있습니다.\n업데이트 창을 닫고 정리가 끝날 때까지 기다려 주세요.\n\n업데이트를 확인할까요?',parent=self.app.root,default=messagebox.NO):return
+        XboxUI._submit_cancellable(self,'updater_check',lambda cancel:self.install_component(consented=True,cancel=cancel,progress=self.report_progress,action='check_update',component='hidhide'))
 
     def remove_hidhide(self):
         if self.busy or self.worker.alive or self.app.closing:return
-        if not messagebox.askyesno('HidHide 제거',
+        if not XboxUI._confirm_management(self,'HidHide 제거',
             'HidHide를 제거할까요? 다른 앱의 원본 패드 숨김도 사용할 수 없게 됩니다.\n설정 프로그램과 게임을 종료하세요. 관리자 승인과 재부팅이 필요할 수 있습니다.',
             parent=self.app.root,default=messagebox.NO):return
-        def remove():
+        def remove(cancel):
             try:self.worker.restore_hiding()
             except (hidhide.CorruptJournal,watchdog_service.CorruptJournal):self.report_progress(self.archive_corrupt())
             except hidhide.Missing:self.report_progress('HidHide 드라이버가 이미 없습니다. 제거 후 남은 기록을 보존합니다.')
-            code=self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress,action='uninstall',component='hidhide')
+            code=self.install_component(consented=True,cancel=cancel,progress=self.report_progress,action='uninstall',component='hidhide')
             self.report_progress(watchdog_service.archive())
             hidhide.archive_removed()
             self.worker.use_hidhide=False
             self.worker.clear_restore_errors()
             return code
-        self.submit('hide_uninstall',remove)
+        self._submit_cancellable('hide_uninstall',remove)
     def begin(self):
         output_gate=getattr(self.app,'output_management_reason',None)
         if callable(output_gate) and output_gate():
@@ -234,9 +250,15 @@ class XboxUI:
     def tick(self):
         try:
             while True:
-                kind,value,error=self.jobs.get_nowait()
+                result=getattr(self,'job_result',None) or self.jobs.get_nowait()
+                kind,value,error=result
                 if kind=='progress':
                     self.latest_progress=str(value);self.record(value);continue
+                thread=getattr(self,'job_thread',None)
+                if thread is not None and thread.is_alive():
+                    self.job_result=result
+                    break
+                self.job_thread=None;self.job_result=None
                 self.busy=False
                 if kind=='close_restore':
                     self.close_error=str(error) if error else None
@@ -246,7 +268,8 @@ class XboxUI:
                     self.shutdown_update_error=str(error) if error else None
                     self.record('종료 전 자동 실행 차단 실패: '+str(error) if error else '종료 전 자동 실행 OFF 확인')
                     continue
-                if self.app.closing:
+                token=getattr(self,'cancel',None)
+                if self.app.closing or (token is not None and token.is_set()):
                     if error:
                         from shutdown_cleanup import record_failure
                         self.record('종료 중 관리 작업 실패: '+str(error))
@@ -254,6 +277,9 @@ class XboxUI:
                         from updater_state import CleanupError
                         if kind=='updater_off' or isinstance(error,CleanupError):self.shutdown_update_error=str(error)
                         elif not isinstance(error,DriverCancelled):self.shutdown_other_error=str(error)
+                    if not self.app.closing:
+                        self.worker.status='종료 요청 전 관리 작업 결과 · '+str(error if error else value)
+                        self.record(self.worker.status)
                     continue
                 output_gate=getattr(self.app,'output_management_reason',None)
                 output_reason=output_gate() if callable(output_gate) else ''
@@ -280,25 +306,25 @@ class XboxUI:
                     if output_reason:
                         self.worker.status=output_reason+' · 복구 기록 오류 보존: '+str(error)
                         self.record(self.worker.status);continue
-                    if messagebox.askyesno('손상된 복구 기록',str(error)+'\n\n손상 기록을 별도 파일로 보존할까요? 지금 장치나 서비스 상태는 바꾸지 않습니다. Watchdog 서비스와 기존 기록은 변경하지 않습니다. 기존 장치 숨김 목록은 HidHide 설정에서 확인해야 합니다.',parent=self.app.root,default=messagebox.NO):
+                    if XboxUI._confirm_management(self,'손상된 복구 기록',str(error)+'\n\n손상 기록을 별도 파일로 보존할까요? 지금 장치나 서비스 상태는 바꾸지 않습니다. Watchdog 서비스와 기존 기록은 변경하지 않습니다. 기존 장치 숨김 목록은 HidHide 설정에서 확인해야 합니다.',parent=self.app.root,default=messagebox.NO):
                         self.submit('trouble_archive',self.archive_corrupt)
                     else:self.worker.status=str(error)
                     continue
                 if kind in ('probe','driver_probe') and isinstance(error,DriverMissing):
-                    consent=messagebox.askyesno('Xbox 드라이버 설치',
+                    consent=XboxUI._confirm_management(self,'Xbox 드라이버 설치',
                         installation_notice('vigem'),parent=self.app.root,default=messagebox.NO)
                     if consent:
                         self.worker.status='포함된 드라이버 검증·설치 중'
                         self.record('사용자가 드라이버 설치에 동의했습니다.')
-                        self.submit('driver_install' if kind=='driver_probe' else 'install',lambda:self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress))
+                        self._submit_cancellable('driver_install' if kind=='driver_probe' else 'install',lambda cancel:self.install_component(consented=True,cancel=cancel,progress=self.report_progress))
                     else:self.worker.status='설치 취소 · Xbox OFF'
                 elif kind in ('hide_probe','hide_driver_probe') and isinstance(error,hidhide.Missing):
-                    consent=messagebox.askyesno('HidHide 설치·복구',
+                    consent=XboxUI._confirm_management(self,'HidHide 설치·복구',
                         installation_notice('hidhide'),parent=self.app.root,default=messagebox.NO)
                     if consent:
                         self.worker.status='HidHide 설치 중';self.record('사용자가 HidHide 설치에 동의했습니다.')
-                        self.submit('hide_driver_install' if kind=='hide_driver_probe' else 'hide_install',
-                            lambda:self.install_component(consented=True,cancel=self.cancel,progress=self.report_progress,component='hidhide',action='install'))
+                        self._submit_cancellable('hide_driver_install' if kind=='hide_driver_probe' else 'hide_install',
+                            lambda cancel:self.install_component(consented=True,cancel=cancel,progress=self.report_progress,component='hidhide',action='install'))
                     else:self.worker.status='HidHide 설치 취소 · Xbox OFF'
                 elif kind in ('trouble_probe','trouble_fix','trouble_restore','trouble_keep_current','trouble_stop','trouble_manual','trouble_archive'):
                     window=getattr(self,'trouble_window',None)
@@ -543,4 +569,10 @@ class XboxUI:
             self.close_ack=True
         return True
     def pause(self):self.worker.paused.set()
-    def close(self):self.start_requested=False;self.cancel.set();self.worker.stop()
+    def cancel_management(self):
+        self.start_requested=False
+        self.shutdown_generation=getattr(self,'shutdown_generation',0)+1
+        self.cancel.set()
+    def close(self):
+        self.cancel_management()
+        self.worker.stop()

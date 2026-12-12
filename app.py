@@ -20,10 +20,12 @@ from mute_shortcut import ShortcutMonitor, parse_keys
 from studio_ui import msg
 from session_settings import SessionStore
 from remap_state import has_pending_edits
+from shutdown_cleanup import shutdown_phase
 from presets import PresetStore, SLOT_COUNT, match_game
 from localization import tr, LANGUAGE, save_language, canonical_device, display_device
 
-BG='#151b25'; CARD='#202937'; FG='#e5edf7'; MUTED='#9cacc1'; BORDER='#344256'; ACCENT='#82e5cc'; DISABLED='#647184'
+from pad_layout import BG, CARD, FG, MUTED, BORDER, ACCENT, DISABLED, configure_theme
+from ui_help import help_icon
 AUTO=tr('자동 선택 · 기존 BAT 방식')
 CHANNELS={tr('5.1채널 (홈시어터)'):6,tr('2채널 (스테레오)'):2,tr('7.1채널 (후방·측면)'):8}
 PROCESS_SORT={('이름순 A–Z' if LANGUAGE=='ko' else 'Name A–Z'):'name',('CPU 사용률순' if LANGUAGE=='ko' else 'CPU usage'):'cpu',tr('오디오 활동순'):'audio'}
@@ -49,12 +51,12 @@ class Switch(tk.Canvas):
         self.enabled=enabled; self.configure(takefocus=int(enabled),cursor='hand2' if enabled else 'arrow'); self.draw()
     def draw(self):
         self.delete('all')
-        on=self.variable.get(); color=ACCENT if on and self.enabled else '#435166'
+        on=self.variable.get(); color=(ACCENT if on else '#8799B6') if self.enabled else '#CED8E7'
         self.create_oval(2,3,22,23,fill=color,outline=color)
         self.create_oval(22,3,42,23,fill=color,outline=color)
         self.create_rectangle(12,3,32,23,fill=color,outline=color)
         x=25 if on else 5
-        knob='#173d34' if on and self.enabled else '#b3c0d0' if self.enabled else '#788597'
+        knob='white' if self.enabled else '#F5F8FC'
         self.create_oval(x,6,x+14,20,fill=knob,outline=knob)
 
 class App:
@@ -62,37 +64,18 @@ class App:
         self.closing=False;self.stopping=False;self.intent_generation=0;self.last_game_path=None
         self.shortcut=ShortcutMonitor()
         self.session_timer=None;self.session_ready=False;self.games_busy=False;self.games_queue=queue.Queue()
+        self.games_timer=None;self.games_initial_timer=None;self.games_initial_pending=auto_tasks
+        self.games_worker=None
         self.root=root; self.engine=None; self.connection=None; self.last_render=None; self.device_channel_cache={}
         root.title('DS5 Light · 1.3.4'); root.configure(bg=BG)
         icon_name = getattr(self, 'app_icon', 'dslight.ico')
         if icon_name and (Path(__file__).resolve().parent/'assets'/icon_name).is_file():
             root.iconbitmap(default=str(Path(__file__).resolve().parent/'assets'/icon_name))
         from ui_viewport import Viewport, fit, watch_popups, fit_content
-        self.viewport=Viewport(root);body=self.viewport.body
+        integrated=getattr(self,"dashboard",False)
+        self.viewport=Viewport(root,BG);body=self.viewport.body
         fit(root,1040,900);watch_popups(root)
-        style=ttk.Style(root); style.theme_use('clam')
-        style.configure('.',font=('맑은 고딕',10),background=CARD,foreground=FG)
-        style.configure('TFrame',background=CARD)
-        style.configure('TNotebook',background=BG,borderwidth=0)
-        style.configure('TNotebook.Tab',background=CARD,foreground=MUTED,padding=(16,2))
-        style.map('TNotebook.Tab',background=[('selected','#2a5047'),('active','#293546')],foreground=[('selected',ACCENT),('active',FG)])
-        style.configure('TLabel',background=CARD,foreground=FG)
-        style.configure('Muted.TLabel',foreground=MUTED,font=('맑은 고딕',9))
-        style.configure('TButton',padding=(10,5),background='#293546',foreground=FG,bordercolor=BORDER,relief='flat')
-        style.map('TButton',background=[('active','#35485d'),('disabled','#242e3b')],foreground=[('disabled',DISABLED)])
-        style.configure('Accent.TButton',background=ACCENT,foreground='#173d34',font=('맑은 고딕',10,'bold'))
-        style.map('Accent.TButton',background=[('active','#a3efdb'),('disabled','#334b49')],foreground=[('disabled',DISABLED)])
-        style.configure('Selected.TButton',background='#2a5047',foreground='#b4f4e1',bordercolor=ACCENT)
-        style.configure('TCombobox',fieldbackground='#18212e',background='#293546',arrowcolor=MUTED,bordercolor=BORDER,padding=4)
-        style.map('TCombobox',fieldbackground=[('readonly','#18212e'),('disabled','#27303c')],foreground=[('disabled',DISABLED),('readonly',FG)])
-        style.configure('TEntry',fieldbackground='#18212e',bordercolor=BORDER,padding=6)
-        style.configure('TCheckbutton',background=CARD,foreground=FG)
-        style.map('TCheckbutton',foreground=[('disabled',DISABLED)],background=[('active',CARD)])
-        style.configure('TRadiobutton',background=CARD,foreground=FG)
-        style.map('TRadiobutton',foreground=[('disabled',DISABLED)],background=[('active',CARD)])
-        style.configure('Horizontal.TScale',background=CARD,troughcolor='#131c28')
-        root.option_add('*TCombobox*Listbox.background','#18212e'); root.option_add('*TCombobox*Listbox.foreground',FG)
-        root.option_add('*TCombobox*Listbox.selectBackground','#2d594e')
+        configure_theme(root)
         config_path=Path(sys.executable).parent/'default_config.json' if getattr(sys,'frozen',False) else Path(__file__).with_name('default_config.json')
         self.controls=Controls(**json.loads(config_path.read_text(encoding='utf-8'))) if config_path.exists() else Controls()
         if self.controls.mode not in ('normal','pure') or not 0<=self.controls.strength<=1 or self.controls.limiter not in ('soft','hard'):
@@ -124,9 +107,15 @@ class App:
         self.common_actions=ttk.Frame(self.common_bar);self.common_actions.pack(side='right')
         self.common_profile=ttk.Frame(body,padding=(10,0,10,2));self.common_profile.pack(fill='x')
         self.tabs=ttk.Notebook(body);self.tabs.pack(fill='both',expand=True)
+        if integrated:
+            self.studio_page=ttk.Frame(self.tabs,padding=18)
+            self.diagnostics_page=ttk.Frame(self.tabs,padding=18)
         audio_tab=tk.Frame(self.tabs,bg=BG);remap_tab=ttk.Frame(self.tabs)
         self.audio_tab=audio_tab;self.remap_tab=remap_tab
         self.tabs.add(audio_tab,text=tr('오디오햅틱'));self.tabs.add(remap_tab,text='리매핑 · 키 조합' if LANGUAGE=='ko' else 'Remapping · Key combos')
+        if integrated:
+            self.tabs.add(self.studio_page,text='출력 설정')
+            self.tabs.add(self.diagnostics_page,text='진단 및 로그')
         outer=tk.Frame(audio_tab,bg=BG); outer.pack(fill='both',expand=True,padx=12,pady=5); outer.columnconfigure(0,weight=1); outer.rowconfigure(2,weight=1)
         head=tk.Frame(outer,bg=BG); head.grid(row=0,column=0,sticky='ew',pady=(0,4))
         tk.Label(head,text=tr('오디오햅틱'),bg=BG,fg=FG,font=('맑은 고딕',21,'bold')).pack(side='left')
@@ -135,11 +124,28 @@ class App:
         self.language_choice.set('한국어' if LANGUAGE=='ko' else 'English'); self.language_choice.pack(side='right',padx=(12,0))
         self.language_choice.bind('<<ComboboxSelected>>',self.change_language)
         tk.Label(head,text='Language',bg=BG,fg=MUTED,font=('Segoe UI',9)).pack(side='right')
-        self.badge=tk.Label(head,text=tr('정지'),bg='#293646',fg=MUTED,padx=12,pady=5); self.badge.pack(side='right')
-        top=self.card(outer); top.grid(row=1,column=0,sticky='ew',pady=(0,4)); top.columnconfigure(0,weight=1,uniform='top'); top.columnconfigure(1,weight=1,uniform='top')
-        source_area=ttk.Frame(top); source_area.grid(row=0,column=0,sticky='nsew',padx=(0,10))
-        preset_area=ttk.Frame(top); preset_area.grid(row=0,column=1,sticky='nsew')
-        ttk.Label(source_area,text=tr('소리 받을 곳'),style='Muted.TLabel').pack(anchor='w')
+        self.badge=tk.Label(head,text=tr('정지'),bg=CARD,fg=MUTED,padx=12,pady=5); self.badge.pack(side='right')
+        if integrated:
+            head.grid_remove()
+            cards=tk.Frame(outer,bg=BG)
+            cards.grid(row=0,column=0,sticky='nsew')
+            cards.columnconfigure((0,1),weight=1,uniform='cards')
+            top=self.card(cards)
+            top.grid(row=1,column=0,sticky='nsew',padx=(0,6),pady=(12,0))
+            source_area=ttk.Frame(top)
+            source_area.pack(fill='x',padx=5,pady=(6,4))
+            preset_area=ttk.Frame(top)
+            preset_area.pack(fill='x',padx=5,pady=(4,6))
+        else:
+            top=self.card(outer); top.grid(row=1,column=0,sticky='ew',pady=(0,4)); top.columnconfigure(0,weight=1,uniform='top'); top.columnconfigure(1,weight=1,uniform='top')
+            source_area=ttk.Frame(top); source_area.grid(row=0,column=0,sticky='nsew',padx=(0,10))
+            preset_area=ttk.Frame(top); preset_area.grid(row=0,column=1,sticky='nsew')
+        audio_head=ttk.Frame(source_area);audio_head.pack(fill='x')
+        ttk.Label(audio_head,text=tr('소리 받을 곳') if not integrated else msg('오디오 입력','Audio input'),style='Heading.TLabel').pack(side='left')
+        help_icon(audio_head,msg('장치 전체는 선택한 출력 장치의 소리를 사용합니다. 게임만 캡처하려면 Windows 빌드 20348 이상에서 실행 중인 게임을 고르세요. 실패해도 장치 전체로 바꾸지 않습니다.','Select a device or one running game. Per-game capture needs Windows build 20348 or newer.'))
+        if integrated:
+            self.channel_button=ttk.Button(audio_head,text=msg('채널 설정  ▸','Channels  ▸'),command=self.toggle_channels,style='Link.TButton')
+            self.channel_button.pack(side='right')
         radios=ttk.Frame(source_area); radios.pack(fill='x',pady=(4,6)); self.scope_buttons=[]
         for text,value in [(tr('장치 전체'),'device'),(tr('선택한 게임만'),'process')]:
             b=ttk.Radiobutton(radios,text=text,value=value,variable=self.scope,command=self.render); b.pack(side='left',padx=(0,5)); self.scope_buttons.append(b)
@@ -151,25 +157,36 @@ class App:
         ttk.Label(order_row,text='정렬' if LANGUAGE=='ko' else 'Sort',style='Muted.TLabel').pack(side='left',padx=(0,5))
         self.order_box=ttk.Combobox(order_row,values=list(PROCESS_SORT),textvariable=self.process_order,state='readonly',width=13);self.order_box.pack(side='left')
         self.order_box.bind('<<ComboboxSelected>>',lambda e:self.refresh_games())
-        ttk.Label(preset_area,text=tr('게임별 프리셋'),style='Muted.TLabel').pack(anchor='w')
+        preset_head=ttk.Frame(preset_area);preset_head.pack(fill='x')
+        ttk.Label(preset_head,text=tr('게임별 프리셋'),style='Sub.TLabel').pack(side='left')
+        if integrated:
+            help_icon(preset_head,'선택한 출력과 모드별 강도·곡선·장치 설정과 공통 오디오 값을 함께 저장합니다. Studio는 조회했거나 불러온 값만 포함됩니다. 덮어쓰면 기존 슬롯 값은 교체됩니다. 게임 연결은 연결 설정에서 관리하세요.')
         pr=ttk.Frame(preset_area); pr.pack(fill='x',pady=(6,0))
         self.slot=ttk.Combobox(pr,state='readonly',width=21); self.slot.pack(side='left',fill='x',expand=True)
         self.slot.bind('<<ComboboxSelected>>',self.slot_selected)
         self.load_button=ttk.Button(pr,text=tr('불러오기'),command=self.load_slot); self.load_button.pack(side='left',padx=5)
         ttk.Button(pr,text=tr('저장'),command=self.save_prompt).pack(side='left')
-        ttk.Label(preset_area,textvariable=self.notice,style='Muted.TLabel',wraplength=405,font=('맑은 고딕',9)).pack(anchor='w',pady=(6,0))
-        cards=tk.Frame(outer,bg=BG); cards.grid(row=2,column=0,sticky='nsew'); cards.columnconfigure(0,weight=1,uniform='cards'); cards.columnconfigure(1,weight=1,uniform='cards'); cards.rowconfigure(0,weight=0); cards.rowconfigure(1,weight=1)
-        left=self.card(cards); left.grid(row=0,column=0,sticky='nsew',padx=(0,5))
-        right=self.card(cards); right.grid(row=1,column=0,sticky='nsew',padx=(0,5),pady=(6,0))
-        studio_card=self.card(cards);studio_card.grid(row=0,column=1,rowspan=2,sticky='nsew',padx=(5,0))
+        ttk.Label(preset_area,textvariable=self.notice,style='Muted.TLabel',wraplength=365,font=('맑은 고딕',9)).pack(anchor='w',pady=(6,0))
+        if integrated:
+            left=self.channel_card=self.card(cards)
+            right=self.card(cards)
+            right.grid(row=1,column=1,sticky='nsew',padx=(6,0),pady=(12,0))
+            studio_card=self.card(cards)
+            studio_card.grid(row=0,column=0,columnspan=2,sticky='nsew')
+        else:
+            cards=tk.Frame(outer,bg=BG); cards.grid(row=2,column=0,sticky='nsew'); cards.columnconfigure(0,weight=1,uniform='cards'); cards.columnconfigure(1,weight=1,uniform='cards'); cards.rowconfigure(0,weight=0); cards.rowconfigure(1,weight=1)
+            left=self.card(cards); left.grid(row=0,column=0,sticky='nsew',padx=(0,5))
+            right=self.card(cards); right.grid(row=1,column=0,sticky='nsew',padx=(0,5),pady=(6,0))
+            studio_card=self.card(cards);studio_card.grid(row=0,column=1,rowspan=2,sticky='nsew',padx=(5,0))
         self.studio_card=studio_card
         from studio_ui import StudioWindow
         self.studio_window=StudioWindow(self,parent=studio_card,controls_parent=self.common_bar,profile_parent=self.common_profile,auto_read=('--preset-test-path' not in sys.argv and '--smoke-test' not in sys.argv) if studio_auto_read is None else studio_auto_read)
-        ttk.Label(left,text=tr('01   사용할 채널'),font=('맑은 고딕',12,'bold')).pack(anchor='w')
+        ttk.Label(left,text=msg('사용할 채널','Channels'),font=('맑은 고딕',12,'bold')).pack(anchor='w')
         self.channel_choice=ttk.Combobox(left,values=list(CHANNELS),textvariable=self.channel,state='readonly')
         self.channel_choice.pack(fill='x',pady=(6,0))
         self.channel_choice.bind('<<ComboboxSelected>>',lambda e:self.render())
-        self.channel_note=ttk.Label(left,style='Muted.TLabel',wraplength=390); # Capture format is also shown in the connection summary.
+        self.channel_note=ttk.Label(left,style='Muted.TLabel',wraplength=390,font=('맑은 고딕',9))
+        self.channel_note.pack(anchor='w',pady=(3,0))
         self.front_label=ttk.Label(left,text=tr('전면 L / R     항상 사용 · 기본 100%')); self.front_label.pack(anchor='w',pady=3)
         self.channel_labels=[]; self.mix_switches=[]
         for label,var in [(tr('후방 L / R'),self.rear),(tr('센터 · 대사도 포함'),self.center),(tr('LFE 저음'),self.lfe)]:
@@ -177,12 +194,15 @@ class App:
             row=ttk.Frame(left); row.pack(fill='x',pady=1)
             lab=ttk.Label(row,text=label); lab.pack(side='left'); self.channel_labels.append(lab)
             sw=Switch(row,var,self.update_controls); sw.pack(side='right'); self.mix_switches.append(sw)
-        self.limit_label=ttk.Label(left,text=tr('채널 합산 시 큰 소리가 겹칠 때'),style='Muted.TLabel'); self.limit_label.pack(anchor='w',pady=(8,4))
+        limit_title=ttk.Frame(left);limit_title.pack(fill='x',pady=(8,4))
+        self.limit_label=ttk.Label(limit_title,text=tr('채널 합산 시 큰 소리가 겹칠 때'),style='Muted.TLabel'); self.limit_label.pack(side='left')
+        help_icon(limit_title,msg('5.1 또는 7.1채널을 합산할 때 큰 신호를 제한합니다. 초과분 자르기는 한계를 넘은 부분만 자르고, 부드러운 제한은 큰 신호를 완만하게 줄입니다.','Controls peaks after 5.1 or 7.1 downmix. Hard clips excess signal while soft reduces peaks gradually.'))
         self.limiter_box=ttk.Combobox(left,values=list(LIMITERS),textvariable=self.limiter,state='readonly'); self.limiter_box.pack(fill='x')
         self.limiter_box.bind('<<ComboboxSelected>>',lambda e:self.update_controls())
         self.mix_note=ttk.Label(left,style='Muted.TLabel',wraplength=390,font=('맑은 고딕',9)); self.mix_note.pack(anchor='w',pady=(6,0))
         fh=ttk.Frame(right); fh.pack(fill='x')
-        ttk.Label(fh,text=tr('02   PC 억제 필터'),font=('맑은 고딕',12,'bold')).pack(side='left')
+        ttk.Label(fh,text=msg('PC 억제 필터','PC suppression'),style='Heading.TLabel').pack(side='left')
+        help_icon(fh,msg('기본값은 켜짐입니다. 배경음 진동을 줄이되 순간음을 보호합니다. 끄면 PC 억제만 생략하며 오디오햅틱과 채널 합산은 유지됩니다.','On by default. Reduces background vibration. Switching it off leaves audio haptics and channel mixing enabled.'))
         self.filter_switch=Switch(fh,self.filter_on,self.update_controls); self.filter_switch.pack(side='right')
         self.filter_badge=ttk.Label(fh); self.filter_badge.pack(side='right',padx=7)
         # Keep the integrated filter compact; detailed help remains available.
@@ -203,9 +223,13 @@ class App:
         self.filter_note=ttk.Label(right,style='Muted.TLabel',wraplength=390,font=('맑은 고딕',9)); self.filter_note.pack(anchor='w',pady=(7,0))
         connect=tk.Frame(outer,bg=BG); connect.grid(row=3,column=0,sticky='ew',pady=(6,6))
         # Studio controls are embedded in the main window.
-        ttk.Button(connect,text=tr('연결 설정 · 도움말'),command=self.open_connection).pack(side='left')
+        if not integrated:ttk.Button(connect,text=tr('연결 설정 · 도움말'),command=self.open_connection).pack(side='left')
         self.connection_summary=tk.Label(connect,bg=BG,fg=MUTED,font=('맑은 고딕',9)); self.connection_summary.pack(side='left',padx=13)
-        footer=self.card(outer); footer.grid(row=4,column=0,sticky='ew')
+        if integrated:
+            self.connection_summary.pack_configure(padx=4,pady=4)
+            footer=ttk.Frame(self.diagnostics_page);footer.pack(fill='x')
+        else:
+            footer=self.card(outer); footer.grid(row=4,column=0,sticky='ew')
         buttons=self.common_actions
         self.stop_button=ttk.Button(buttons,text=tr('정지'),command=self.stop,state='disabled'); self.stop_button.pack(side='left',padx=(0,5))
         self.start_button=ttk.Button(buttons,text=tr('▶  시작'),command=self.start,style='Accent.TButton',width=11); self.start_button.pack(side='left')
@@ -217,6 +241,7 @@ class App:
         self.battery_label=ttk.Label(battery_row,text=battery_text(self.battery,LANGUAGE),style='Muted.TLabel',font=('맑은 고딕',9),cursor='hand2')
         self.battery_label.pack(side='left')
         self.battery_label.bind('<Button-1>',lambda e:self.battery.refresh())
+        if integrated:battery_row.pack_forget()
         from remap_ui import RemapPanel
         self.remap_panel=RemapPanel(self,remap_tab)
         from xbox_ui import XboxUI
@@ -224,14 +249,26 @@ class App:
         from task_progress import WorkIndicator
         self.work_indicator=WorkIndicator(self)
         self.refresh_slots(); self.restore_session(); self.render()
-        root.after_idle(lambda:fit_content(root,body))
+        if not integrated:root.after_idle(lambda:fit_content(root,body))
         self.session_ready=True
         for var in (self.scope,self.channel,self.source,self.destination,self.mode,self.filter_on,self.strength,self.bg,self.transient,self.center,self.rear,self.lfe,self.limiter,self.process_order):
             var.trace_add('write',self.schedule_session)
         if self.session.error:self.status.set(('마지막 설정 파일 오류 · 원본 보존: ' if LANGUAGE=='ko' else 'Last settings unreadable; preserved: ')+self.session.error)
-        if self.store.error: root.after(100,lambda:messagebox.showerror(tr('프리셋 파일 오류'),str(self.store.path)+'\n'+tr(self.store.error)+tr('\n기존 파일을 보존하기 위해 저장이 차단됩니다.'),parent=root))
+        if self.store.error: self.preset_error_timer=root.after(100,lambda:messagebox.showerror(tr('프리셋 파일 오류'),str(self.store.path)+'\n'+tr(self.store.error)+tr('\n기존 파일을 보존하기 위해 저장이 차단됩니다.'),parent=root))
         if auto_tasks:
-            root.after(150,self.refresh_games); self.tick_timer=root.after(1000,self.tick)
+            self.games_initial_timer=root.after(150,self._initial_game_lookup)
+            self.tick_timer=root.after(1000,self.tick)
+    def toggle_channels(self):
+        if self.channel_card.winfo_manager():
+            self.channel_card.grid_remove()
+            self.channel_button.configure(text=msg('채널 설정  ▸','Channels  ▸'))
+        else:
+            self.channel_card.grid(row=2,column=0,columnspan=2,sticky='ew',pady=(10,0))
+            self.channel_button.configure(text=msg('채널 설정  ▾','Channels  ▾'))
+            self.channel_card.update_idletasks()
+            self.viewport.schedule()
+            self.root.after_idle(lambda:self.viewport.canvas.yview_moveto(1))
+
     def game_selected(self,event=None):
         self.desired_game=self.game_names.get(self.game.get(),'');self.schedule_session()
         if self.engine:return
@@ -241,6 +278,10 @@ class App:
         self.last_game_path=path
         item=self.features.resolve(path,self.store.slots)
         if item:
+            from output_presets import restore
+            if not restore(self,item):
+                self.last_game_path=None
+                return
             c=Controls(**item['controls'])
             self.channel.set(next(k for k,v in CHANNELS.items() if v==item['channels']))
             self.mode.set(c.mode);self.filter_on.set(not c.bypass);self.strength.set(c.strength*100)
@@ -414,15 +455,21 @@ class App:
             p.apply.configure(state='disabled');p.choice.configure(state='disabled');p.device.configure(state='disabled')
         else:
             p.device.configure(state='readonly');p.choice.configure(state='readonly' if p.slots else 'disabled');p.selection()
-        self.start_button.configure(state='disabled' if busy or self.games_busy else 'normal')
-        if hasattr(self,'stop_button'):self.stop_button.configure(state='normal' if self.engine or restart_pending(self) else 'disabled')
+        if not getattr(self,'_integrated_ready',False):
+            self.start_button.configure(state='disabled' if busy or self.games_busy else 'normal')
+            if hasattr(self,'stop_button'):self.stop_button.configure(state='normal' if self.engine or restart_pending(self) else 'disabled')
         settings=getattr(p,'settings_dialog',None)
         if settings is not None and settings.win.winfo_exists():settings.render()
         strengths=getattr(p,'strength_state',None)
         if callable(strengths):strengths()
 
     def render(self):
+        self._render_audio_controls()
+        # The unified app applies its route locks here, after the cached
+        # audio controls. Run this even when the audio state did not change.
         self.update_common_controls()
+
+    def _render_audio_controls(self):
         if hasattr(self,'remap_panel'):self.remap_panel.update_availability()
         ch=self.capture_channels(); active=bool(self.engine); filtering=self.filter_on.get()
         if self.scope.get()=='device' and ch in (2,6,8):
@@ -439,14 +486,30 @@ class App:
         for sw in self.mix_switches: sw.set_enabled(available)
         for lab in self.channel_labels+[self.limit_label]: lab.configure(foreground=FG if available else DISABLED)
         self.limiter_box.configure(state='readonly' if available else 'disabled')
-        note=(tr('6ch 입력 · 센터 포함') if self.center.get() else tr('6ch 입력 · 센터 제외')) if available else tr('2ch 입력 · 좌우 스테레오') if ch==2 else tr(f'{ch}ch 입력 · 채널 추가 미지원') if ch else tr('입력 채널 · 시작 후 확인')
+        if self.scope.get()=='process':
+            note=tr('게임별 캡처에 요청할 형식입니다. 게임의 원본 채널 수와 다를 수 있습니다.')
+        elif ch is None or self.source.get()==AUTO and not active:
+            note=tr('장치 전체 · 표시된 값과 실제 캡처 형식이 다를 수 있습니다.')
+        elif ch==1:
+            note=tr('장치 전체 · 모노 입력을 좌우에 복사합니다.')
+        elif ch not in (2,6,8):
+            note=tr('장치 전체 · {channels}ch 입력의 첫 두 채널을 사용합니다.').format(channels=ch)
+        else:
+            note=tr('장치 전체 · Windows 캡처 형식을 따릅니다.')
+        self.channel_note.configure(text=note)
         self.channel_labels[0].configure(text=tr('후방·측면 합산') if ch==8 else tr('후방 L / R'))
-        self.channel_note.configure(text=(self.channel.get()+tr(' 준비 · 실제 형식은 시작 후 확인') if ch is None else tr('2채널 선택 · 전면 L/R만 사용') if CHANNELS[self.channel.get()]==2 else tr('5.1채널 선택 · 후방/센터/LFE 추가 가능') if available else tr('5.1채널 선택 · 6ch 입력 연결 대기'))+'')
-        if ch==8:self.channel_note.configure(text=tr('7.1 선택 · 후방·측면 고정 평균 / 배치 0x63f 확인 필요'))
         choices=[next(k for k,v in CHANNELS.items() if v==ch)] if self.scope.get()=='device' and ch in (2,6,8) else list(CHANNELS)
         self.channel_choice.configure(values=choices,state='disabled' if active or self.scope.get()=='device' and ch not in (2,6,8) else 'readonly')
         self.front_label.configure(text=tr('전면 L / R     항상 사용 · 기본 100%') if available else tr('입력 L / R     항상 사용'))
-        self.mix_note.configure(text=tr('대사에 진동이 생기면 센터를 꺼 보세요.\nBGM 저음의 진동이 거슬리면 LFE를 꺼 보세요.') if available else tr('2채널은 추가 채널 합산이 없어 합산 제한을 사용하지 않습니다.\n5.1채널로 돌아오면 저장된 선택을 다시 사용합니다.') if ch==2 else tr('실제 입력이 표준 6ch일 때만 사용할 수 있습니다.\n자동 장치는 시작 후 Windows 캡처 형식을 확인합니다.'))
+        if ch==8:
+            mix=tr('7.1은 0x63f 배치가 필요합니다.\n후방을 켜면 후방과 측면을 좌우별로 평균해 더합니다.')
+        elif ch==6:
+            mix=tr('대사에 진동이 생기면 센터를 꺼 보세요.\nBGM 저음의 진동이 거슬리면 LFE를 꺼 보세요.')
+        elif ch==2:
+            mix=tr('2채널은 좌우만 사용하며 합산 제한이 적용되지 않습니다.\n5.1·7.1에서는 저장된 합산 설정을 다시 사용합니다.')
+        else:
+            mix=tr('센터·후방·LFE 합산과 제한은 5.1·7.1에서만 적용됩니다.')
+        self.mix_note.configure(text=mix)
         self.filter_badge.configure(text=tr('켜짐') if filtering else tr('꺼짐'),foreground=ACCENT if filtering else MUTED)
         for w in self.filter_widgets: w.configure(state='normal' if filtering else 'disabled')
         for b,v in self.style_buttons: b.configure(style='Selected.TButton' if abs(self.strength.get()-v)<.1 and filtering else 'TButton')
@@ -470,22 +533,43 @@ class App:
         if self.advanced_open: self.advanced.pack(fill='x',after=self.details_button,pady=(6,0))
         else: self.advanced.pack_forget()
         self.details_button.configure(text=tr('세부 필터 설정 ▾') if self.advanced_open else tr('세부 필터 설정 ▸'))
+    def _initial_game_lookup(self):
+        self.games_initial_timer=None
+        self.refresh_games()
+
     def refresh_games(self):
-        if self.closing or self.games_busy or self.engine:return
+        if self.closing or getattr(self,'_close_requested',False) is True or self.games_busy or self.engine:return
+        if getattr(self,'games_initial_timer',None) is not None:
+            self.root.after_cancel(self.games_initial_timer)
+            self.games_initial_timer=None
+        self.games_initial_pending=False
         self.games_started=time.monotonic()
         self.games_busy=True;self.refresh_button.configure(state='disabled');self.order_box.configure(state='disabled')
         self.game.configure(state='disabled');self.start_button.configure(state='disabled')
         order=PROCESS_SORT[self.process_order.get()]
+        results=self.games_queue
         def work():
-            try:self.games_queue.put((process_list(order),None))
-            except Exception as exc:self.games_queue.put((None,str(exc)))
-        try:threading.Thread(target=work,daemon=True).start()
+            try:results.put((process_list(order),None))
+            except Exception as exc:results.put((None,str(exc)))
+        try:
+            self.games_worker=threading.Thread(target=work,name='DS5Light-game-list',daemon=True)
+            self.games_worker.start()
         except Exception as exc:self.games_queue.put((None,'작업 시작 실패: '+str(exc)))
-        self.root.after(100,self.finish_games)
+        App._schedule_games_completion(self)
+    def _schedule_games_completion(self):
+        if getattr(self,'games_busy',False) is True and getattr(self,'games_timer',None) is None:
+            self.games_timer=self.root.after(100,self.finish_games)
+    def _resume_game_lookup(self):
+        App._schedule_games_completion(self)
+        if getattr(self,'games_initial_pending',False) is True and self.games_initial_timer is None:
+            self.games_initial_timer=self.root.after(150,self._initial_game_lookup)
     def finish_games(self):
-        if self.closing:return
+        timer=getattr(self,'games_timer',None)
+        if timer is not None:self.root.after_cancel(timer)
+        self.games_timer=None
+        if self.closing or getattr(self,'_close_requested',False) is True or not self.games_busy:return
         try:rows,error=self.games_queue.get_nowait()
-        except queue.Empty:self.root.after(100,self.finish_games);return
+        except queue.Empty:App._schedule_games_completion(self);return
         self.games_busy=False
         if error:
             self.game_map.clear();self.game_names.clear();self.game.set('');self.game.configure(values=[])
@@ -521,8 +605,9 @@ class App:
     def save_slot(self):
         try:
             self.update_controls(); i=self.slot.current()
-            self.store.save(i,dict(name=self.slot_name.get(),game_exe=self.game_names.get(self.game.get(),self.desired_game),
-                scope=self.scope.get(),channels=CHANNELS[self.channel.get()],input=canonical_device(self.source.get()),output=canonical_device(self.destination.get()),controls=asdict(self.controls)))
+            from output_presets import attach
+            self.store.save(i,attach(self,dict(name=self.slot_name.get(),game_exe=self.game_names.get(self.game.get(),self.desired_game),
+                scope=self.scope.get(),channels=CHANNELS[self.channel.get()],input=canonical_device(self.source.get()),output=canonical_device(self.destination.get()),controls=asdict(self.controls))))
         except Exception as exc:
             messagebox.showerror(tr('프리셋 저장 실패'),tr(str(exc)),parent=self.root);return
         self.refresh_slots(i); self.notice.set(tr(f'{i+1:02d}번 저장됨 · ')+self.slot_name.get())
@@ -531,6 +616,8 @@ class App:
         if self.engine: return
         item=self.store.slots[self.slot.current()]
         if item is None: self.notice.set(tr('빈 슬롯입니다. 설정을 맞춘 뒤 저장을 누르세요.')); return
+        from output_presets import restore
+        if not restore(self,item):return
         self.desired_game=item['game_exe']; self.game.set(''); self.scope.set(item['scope'])
         self.channel.set(next(k for k,v in CHANNELS.items() if v==item['channels']))
         self.source.set(display_device(item['input'])); self.destination.set(display_device(item['output'])); c=Controls(**item['controls'])
@@ -554,7 +641,15 @@ class App:
             box=ttk.Combobox(area,values=values,textvariable=var,state='readonly'); box.pack(fill='x'); box.bind('<<ComboboxSelected>>',lambda e:self.render()); self.conn_widgets[key]=box
         self.normal_button=ttk.Radiobutton(area,text=tr('일반 모드'),variable=self.mode,value='normal',command=self.update_controls); self.normal_button.pack(anchor='w',pady=(16,3))
         ttk.Label(area,text=tr('퓨어 모드: 현재 미지원. 기존 퓨어 프리셋은 무음으로 유지됩니다.'),style='Muted.TLabel').pack(anchor='w')
-        ttk.Label(area,text=tr('6ch는 전면 L/R을 기본으로 사용하며 센터·후방·LFE를 추가할 수 있습니다.\n2ch는 이미 섞인 좌우 소리라 후방·LFE를 따로 추가할 수 없습니다.\n장치 전체: 실제 6ch 캡처면 5.1채널만, 2ch면 2채널만 선택됩니다.\n자동 장치는 시작 후 캡처 형식을 확인합니다. 게임 설정과 다를 수 있습니다.\n선택 게임: 정지 중 캡처 요청 형식을 직접 선택합니다.\n\nPC 필터 끄기 ≠ 기존 BAT와 같은 입력\n기존 기준: 장치 전체 + 센터/후방/LFE 끔 + PC 필터 끔.\nStudio 필터와 귀로 듣는 원음은 이 화면에서 바꾸지 않습니다.'),style='Muted.TLabel',wraplength=590).pack(anchor='w',pady=15)
+        ttk.Label(area,text=tr(
+            '장치 전체는 Windows 캡처 형식을 따릅니다. 게임 설정과 다를 수 있습니다.\n'
+            '선택한 게임만 캡처할 때는 정지 중에 2·6·8채널 중 요청할 형식을 고릅니다.\n'
+            '2채널은 좌우만 사용합니다. 추가 채널 합산과 제한은 적용되지 않습니다.\n'
+            '5.1·7.1은 전면 L/R에 센터·후방·LFE를 선택해 더합니다.\n'
+            '7.1(0x63f)은 후방을 켜면 후방과 측면을 좌우별로 평균해 더합니다.\n\n'
+            '기존 BAT 기준은 장치 전체에서 센터·후방·LFE와 PC 필터를 모두 끈 상태입니다.\n'
+            '이 화면에서 Studio 필터와 귀로 듣는 소리는 바뀌지 않습니다.'),
+            style='Muted.TLabel',wraplength=590).pack(anchor='w',pady=15)
         ttk.Button(area,text=tr('닫기'),command=win.destroy).pack(anchor='e'); self.render_connection()
     def render_connection(self):
         active=bool(self.engine)
@@ -619,6 +714,7 @@ class App:
     def _close_step(self):
         if not self.closing:
             from shutdown_cleanup import CaptureCleanup
+            shutdown_phase(self, 'worker_cleanup')
             self.shutdown_started=time.monotonic();self.shutdown_detail='진행 중인 작업을 정리합니다.'
             self.capture_cleanup=CaptureCleanup();self.temporary_cleanup=CaptureCleanup(temporary=True);self.closing=True
             controller=getattr(self,'recovery_controller',None)
@@ -638,22 +734,32 @@ class App:
                 self.close_timer=self.root.after(100,self.close);return
             App._cancel_close(self);return
         if hasattr(self,'work_indicator'):self.work_indicator.update()
+        games_worker=getattr(self,'games_worker',None)
+        if games_worker is not None and games_worker.is_alive():
+            self.shutdown_detail='게임 목록 조회 작업의 종료를 기다립니다.'
+            shutdown_phase(self, 'waiting', 'game_list')
+            self.close_timer=self.root.after(100,self.close);return
         recovery_thread=getattr(self,'recovery_thread',None)
         if recovery_thread is not None and recovery_thread.is_alive():
             self.shutdown_detail='연결 복구의 임시 리맵 정리 완료를 기다립니다.'
+            shutdown_phase(self, 'waiting', 'recovery')
             self.close_timer=self.root.after(100,self.close);return
         if self.engine and self.engine.thread and self.engine.thread.is_alive():
             self.shutdown_detail='오디오 출력과 캡처 종료 중 · 오디오 장치 응답 대기'
+            shutdown_phase(self, 'waiting', 'audio_capture')
             self.close_timer=self.root.after(100,self.close);return
         if self.studio_window.busy or getattr(getattr(self,'remap_panel',None),'busy',False):
             self.shutdown_detail='장치 설정·프로필 작업이 끝나기를 기다립니다.'
+            shutdown_phase(self, 'waiting', 'studio/remap')
             self.close_timer=self.root.after(100,self.close);return
         if hasattr(self,'xbox') and (self.xbox.worker.alive or self.xbox.busy):
             detail=getattr(self.xbox,'latest_progress',self.xbox.worker.status) if self.xbox.busy else getattr(self.xbox.worker,'progress_text',self.xbox.worker.status)
             self.shutdown_detail='Xbox·관리 작업 종료 대기: '+str(detail)
+            shutdown_phase(self, 'waiting', 'xbox/management')
             self.xbox.tick();self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='가상 패드·원본 숨김 복구 확인 중'
         if hasattr(self,'xbox') and not self.xbox.finish_close():
+            shutdown_phase(self, 'waiting', 'xbox_restore')
             self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='임시 리맵을 원래 설정으로 복원 중'
         if getattr(self,'shutdown_preview_pending',False):
@@ -667,12 +773,15 @@ class App:
                 record_failure('입력 테스트 종료 미확인 · 임시 리맵 복구 기록을 다음 실행에 남겼습니다.')
                 self.temporary_cleanup.done=True
         if hasattr(self,'temporary_cleanup') and not self.temporary_cleanup.finish(self.root):
+            shutdown_phase(self, 'waiting', 'temporary_remap')
             self.close_timer=self.root.after(100,self.close);return
         self.shutdown_detail='남은 게임 오디오 캡처 정리 중'
         if not self.capture_cleanup.finish(self.root):
+            shutdown_phase(self, 'waiting', 'capture_cleanup')
             if getattr(self.capture_cleanup,'cancelled',False) is True:
                 App._cancel_close(self);return
             self.close_timer=self.root.after(100,self.close);return
+        shutdown_phase(self, 'worker_cleanup_complete')
         self.shutdown_detail='마지막 설정 저장 중'
         if hasattr(self,'work_indicator'):
             self.work_indicator.update();self.root.update_idletasks()
@@ -680,6 +789,17 @@ class App:
             note=' 오류 기록도 저장하지 못했습니다. 화면 내용을 보관하세요.' if getattr(self,'shutdown_save_recorded',True) is False else ''
             if messagebox.askretrycancel('종료 전 설정 저장 실패','마지막 설정을 저장하지 못했습니다.'+note+' 다시 시도할까요?\n취소하면 저장하지 않고 종료합니다.',parent=self.root):
                 self.close_timer=self.root.after(100,self.close);return
+        # Only final shutdown retires these Tk owners. Retry/cancel paths
+        # above still need their completion polls and progress indication.
+        if hasattr(self,'work_indicator'):self.work_indicator.close()
+        diagnostic=getattr(self,'rumble_window',None)
+        if diagnostic is not None:diagnostic.cancel_timer()
+        for name in ('tick_timer','games_initial_timer','games_timer','session_timer','preset_error_timer','_poll_id'):
+            timer=getattr(self,name,None)
+            if timer is not None:
+                self.root.after_cancel(timer)
+                setattr(self,name,None)
+        shutdown_phase(self, 'timers_stopped')
         self.close_callback()
     def _request_shutdown_stops(self,retry=False):
         preview=getattr(self,'remap_panel',None)
@@ -702,6 +822,7 @@ class App:
         self.status.set(self.shutdown_detail)
         battery=getattr(self,'battery',None)
         if battery is not None:battery.resume()
+        App._resume_game_lookup(self)
         self.last_render=None;self.render()
         timer=getattr(self,'tick_timer',None)
         if timer:self.root.after_cancel(timer)

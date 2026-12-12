@@ -33,6 +33,7 @@ class DesktopResources:
         def attempt(label, action):
             try: action()
             except Exception as exc: failures.append(label + ': ' + str(exc))
+        attempt('배터리 조회 취소', app.battery.cancel_read)
         attempt('Studio 예약 취소', app.studio_window.cancel_pending)
         # A scheduled Studio initial read must never revive a retired path.
         if app.studio_window.startup_id:

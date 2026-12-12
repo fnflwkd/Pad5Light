@@ -46,11 +46,12 @@ def build(root, compiler, *, run=subprocess.run, receipt_path=RECEIPT):
     try:
         record.update(source={'path': SOURCE.as_posix(), 'bytes': source.stat().st_size, 'sha256': sha(source)},
                       compiler={'path': str(compiler), 'bytes': compiler.stat().st_size, 'sha256': sha(compiler)},
-                      working_directory=str(root))
+                      working_directory='.')
         (root/'work').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='qa134-helper-', dir=root/'work') as folder:
             staged = Path(folder)/OUTPUT
-            command = [str(compiler), '/nologo', '/platform:x64', '/target:exe', '/out:'+str(staged), str(source)]
+            command = [str(compiler), '/nologo', '/platform:x64', '/target:exe',
+                       '/out:'+str(staged.relative_to(root)), str(SOURCE)]
             record.update(status='compiling', command=command)
             write_receipt(receipt, record)
             completed = run(command, cwd=root, check=True)

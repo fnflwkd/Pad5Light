@@ -140,7 +140,7 @@ class SourceTurboPanel:
                 from remapping import SWIPE_DIRECTIONS
                 target=plan.swipes[source];keep=False
                 name=('오른쪽' if (source-16)&4 else '왼쪽')+' '+SWIPE_DIRECTIONS[(source-16)&3]+' 스와이프'
-            text=name+' → '+' + '.join(TARGETS[i][0] for i in (target if isinstance(target,tuple) else (target,))) + (' · 원래 버튼도 함께' if keep else '')
+            text=name+' → '+' + '.join(NAMES[i] if NAMES[i] in ('L1','L2','R1','R2') else TARGETS[i][0] for i in (target if isinstance(target,tuple) else (target,))) + (' · 원래 버튼도 함께' if keep else '')
             text+=' · '+('토글 연타' if source in toggles and source in config[0] else '토글 유지' if source in toggles else '누르는 동안 연타' if source in config[0] else '일반 입력')
             if source in toggles:text+=' · '+('입력 유지 중' if holding else '토글 대기')
         elif active and source in plan.blocked:text='키보드·마우스·자이로 출력은 Pico에서 유지합니다. 이 항목의 PC 터보·토글은 지원하지 않습니다.'

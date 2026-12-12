@@ -31,7 +31,7 @@ def build(output=DEFAULT_OUTPUT, *, source=SOURCE):
         'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         'binary_sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
         'zig': version,
-        'command': command,
+        'command': [arg.removeprefix(str(ROOT) + os.sep) for arg in command],
     }
     output.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n',
                                           encoding='utf-8')

@@ -13,8 +13,16 @@ class BatteryMonitor:
         self.path=None;self.preferred=None;self.value=None;self.sampled_at=None
         self.state='waiting';self.force=False
         self.closed=threading.Event();self.generation=0
+        self._worker=None
+        self._cancel_read=threading.Event()
+        self._completion_lock=threading.Lock()
     def close(self):
         self.closed.set()
+        self.cancel_read()
+    def cancel_read(self):
+        """Cancel further I/O from the current worker, retaining its completion."""
+        with self._completion_lock:
+            self._cancel_read.set()
     def resume(self):
         if not self.closed.is_set():return
         # Old workers retain their own cancellation event and generation. Keep
@@ -23,25 +31,31 @@ class BatteryMonitor:
         self.force=True;self.next_check=0
     def refresh(self):
         self.force=True;self.next_check=0
+    def drain_completed(self):
+        """Release the old read only after its thread returned. Never start I/O."""
+        if self._worker is not None and self._worker.is_alive():return
+        try:generation,sample=self.queue.get_nowait()
+        except queue.Empty:return
+        self._worker=None
+        self.busy=False
+        if not self.closed.is_set() and generation==self.generation and sample is not None:
+            self.path,self.state,self.value,self.sampled_at,self.last_read=sample
+            self.next_check=self.clock()+self.PRESENCE_INTERVAL
     def tick(self,paused=False,preferred=None):
-        if self.closed.is_set():return
+        if self.closed.is_set():
+            self.drain_completed()
+            return
         if preferred!=self.preferred:
             self.generation+=1
             self.preferred=preferred;self.force=True
             self.path=None;self.value=None;self.sampled_at=None;self.last_read=None;self.state='waiting'
-        try:result=self.queue.get_nowait()
-        except queue.Empty:pass
-        else:
-            self.busy=False
-            generation,sample=result
-            if generation==self.generation and sample is not None:
-                self.path,self.state,self.value,self.sampled_at,self.last_read=sample
-                self.next_check=self.clock()+self.PRESENCE_INTERVAL
+        self.drain_completed()
         if paused or self.busy:return
         now=self.clock()
         if now<self.next_check and not self.force:return
         path=self.path;last=self.last_read;value=self.value;sampled=self.sampled_at;state=self.state
-        force=self.force;self.force=False;self.busy=True;generation=self.generation;cancel=self.closed
+        force=self.force;self.force=False;self.busy=True;generation=self.generation
+        self._cancel_read=cancel=threading.Event()
         def work():
             result=None
             try:
@@ -51,16 +65,23 @@ class BatteryMonitor:
                 if selected is None:
                     result=(None,'multiple' if len(candidates)>1 else 'disconnected',None,None,None)
                 elif force or selected!=path or last is None or now-last>=self.INTERVAL:
-                    if cancel.is_set():return
+                    if cancel.is_set() or generation!=self.generation:return
                     data=self.read(selected,action='read_battery',**({'valid':lambda:not cancel.is_set() and generation==self.generation} if self.read is run_device else {}))
                     result=(selected,'ready' if data is not None else 'no_data',data,self.wall(),self.clock())
                 else:result=(path,state,value,sampled,last)
             except Exception:
                 # Never present cached percentage as a current reading on failure.
                 result=(None,'unavailable',None,None,None)
-            finally:self.queue.put((generation,result))
-        try:threading.Thread(target=work,daemon=True).start()
+            finally:
+                # Cancellation and publication are ordered independently of the
+                # next UI tick. The lock never covers enumeration or device I/O.
+                with self._completion_lock:
+                    self.queue.put((generation,None if cancel.is_set() else result))
+        try:
+            self._worker=threading.Thread(target=work,name='Studio-battery',daemon=True)
+            self._worker.start()
         except Exception:
+            self._worker=None
             self.busy=False;self.state='unavailable';self.value=None;self.sampled_at=None
             self.next_check=self.clock()+self.PRESENCE_INTERVAL
 

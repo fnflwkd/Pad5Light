@@ -87,27 +87,34 @@ class DS5Backend:
 
 
 class XInputBackend:
-    def __init__(self, settings, *, engine_factory=None):
-        from live_gain import GainMailbox
+    def __init__(self, settings, *, engine_factory=None, diagnostics=None):
+        from live_gain import CurveMailbox, GainMailbox
         self.gains = GainMailbox()
+        self.curves = CurveMailbox()
         if engine_factory is None:
             from xinput_engine import XInputEngine
             from xinput_pipeline import HapticsPipeline
-            engine_factory = lambda: XInputEngine(pipeline_factory=self.gains.wrap(HapticsPipeline))
+            from xinput_diagnostics import default_log
+            engine_factory = lambda: XInputEngine(pipeline_factory=self.gains.wrap(HapticsPipeline, curves=self.curves),
+                                                  diagnostics=diagnostics or default_log)
         self.engine = engine_factory()
         self.settings = dict(settings)
+        self.battery_source = self.settings.get('slot')
         self._start_lock = threading.Lock()
         self._cancelled = False
         self._cleanup_failure_reported = False
 
     def start(self, lease):
         with self._start_lock:
-            self.gains.lease = lease
             if not self._cancelled and not lease.cancelled.is_set():
-                self.engine.start(**self.settings, cancellation=lease.cancelled)
+                self.gains.lease = self.curves.lease = lease
+                self.engine.start(**self.settings, cancellation=lease.cancelled, generation=lease.generation)
 
     def request_gains(self, intensity, haptics_gain):
         return self.gains.offer(intensity, haptics_gain)
+
+    def request_curve(self, curve):
+        return not self._cancelled and self.curves.offer(curve)
 
     def request_stop(self):
         with self._start_lock:

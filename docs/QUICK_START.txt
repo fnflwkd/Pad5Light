@@ -1,7 +1,7 @@
-Pad5Light 1.4.4 Beta
+Pad5Light 1.4.5
 
-베타 버전입니다. 장치별 실기 호환성과 진동 품질은 검증 중입니다.
-Beta release: hardware compatibility and haptic quality are still being validated.
+장치별 실기 호환성과 진동 품질은 검증 중입니다.
+Hardware compatibility and haptic quality are still being validated.
 
 ZIP 전체를 풀고 Pad5Light.exe 실행 → 출력/장치/오디오 선택 → 시작.
 Extract the full ZIP, run Pad5Light.exe, select output/device/audio, then Start.
@@ -9,6 +9,18 @@ Extract the full ZIP, run Pad5Light.exe, select output/device/audio, then Start.
 _internal 및 동봉 파일을 보존하세요. Keep all accompanying files.
 Xbox 호환 모드의 추가 드라이버 설치는 프로그램 안내를 따르세요.
 Follow the in-app additional-driver prompts for Xbox compatibility mode.
+
+PC 억제 필터는 새 설정에서 켜짐(55%)입니다. 기존에 저장한 꺼짐은 유지됩니다.
+게임 프리셋은 선택한 모드와 출력별 설정·강도를 함께 저장합니다.
+Studio는 읽은 값만 포함하며 장치에 자동으로 쓰지 않습니다.
+Bridge의 raw 출력 확인은 시작할 때마다 필요합니다.
+물음표에 마우스를 올리거나 키보드로 이동하면 설명이 표시됩니다.
+
+New profiles use PC suppression at 55%. Existing saved preferences are kept.
+Game presets include the selected mode, output settings and strengths.
+Studio values require a prior read and a separate device confirmation.
+Bridge raw output still requires confirmation on every start.
+Hover over a question mark or focus it with the keyboard for help.
 
 설명서 / Guides: https://github.com/fnflwkd/Pad5Light
 오프라인 설명서는 Pad5Light-source.zip 안에 있습니다:

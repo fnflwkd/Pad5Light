@@ -3,7 +3,7 @@
 PC suppression and Studio DSP retain their respective original licenses.
 The motor adapter is not part of Studio and does not claim actuator equivalence.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import numpy as np
 from core import Controls, Processor
@@ -12,12 +12,31 @@ from studio_runtime import StudioRuntime, StudioWaveform
 
 
 MOTOR_CURVE_REVISION = 1
+MOTOR_CURVE_DEFAULT = 1.3
+WAVEFORM_CURVE_DEFAULT = 1.
+CURVE_MIN, CURVE_MAX, CURVE_STEP = .25, 4., .05
+
+
+def validate_curve(value):
+    """Validate a stored or live exponent without rounding custom values."""
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not CURVE_MIN <= value <= CURVE_MAX):
+        raise ValueError(f'curve must be finite and in {CURVE_MIN}..{CURVE_MAX}')
+    return float(value)
 
 
 def migrate_motor_curve(document, values):
-    """Adopt the new motor curve once, including previously customized curves."""
-    if 'motor_curve_revision' not in document:
-        values['curve'] = MotorSettings().curve
+    """Only unmarked pre-1.4.4 settings get the one-time XInput reset."""
+    if 'motor_curve_revision' in document:
+        revision = document['motor_curve_revision']
+        if type(revision) is not int or revision != MOTOR_CURVE_REVISION:
+            raise ValueError('Unsupported motor_curve_revision')
+    if 'curve' in values:
+        # The standalone launcher stores Spinbox values as text.
+        old = values['curve']
+        validate_curve(float(old) if isinstance(old, str) else old)
+    if 'motor_curve_revision' not in document or 'curve' not in values:
+        values['curve'] = MOTOR_CURVE_DEFAULT
 
 
 @dataclass(frozen=True)
@@ -25,14 +44,15 @@ class MotorSettings:
     master: float = .75
     low_gain: float = 1.
     high_gain: float = .5
-    curve: float = 1.3
+    curve: float = MOTOR_CURVE_DEFAULT
     energy_ms: float = 20.
     update_ms: float = 10.
     stale_ms: float = 150.
 
     def __post_init__(self):
+        validate_curve(self.curve)
         for key, lo, hi in (('master', 0, 1), ('low_gain', 0, 2), ('high_gain', 0, 2),
-                            ('curve', .25, 4), ('energy_ms', 5, 100),
+                            ('energy_ms', 5, 100),
                             ('update_ms', 5, 50), ('stale_ms', 50, 1000)):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
@@ -54,6 +74,10 @@ class MotorAdapter:
         self.settings = settings
         self.memory = np.zeros(1, dtype=np.float64)
         self.alpha = -math.expm1(-1 / (48000 * settings.energy_ms / 1000))
+
+    def set_curve(self, value):
+        """Replace only the exponent between blocks, retaining the energy history."""
+        self.settings = replace(self.settings, curve=value)
 
     def process(self, waveform):
         if not isinstance(waveform, np.ndarray) or waveform.dtype != np.float32 or waveform.ndim != 2 or waveform.shape[1] != 2 or not len(waveform) or not np.isfinite(waveform).all():

@@ -28,6 +28,70 @@ def directed_route_walk(modes):
     return tuple(reversed(walk))
 
 
+def _check_curves(app, labels):
+    defaults = {'xinputlight': 1.3, 'switch_haptics': 1., 'switch_rotary': 1.3, 'apex6pro': 1.}
+    original = app.coordinator.snapshot().selected
+    for mode, expected in defaults.items():
+        app.output_choice.set(labels[mode])
+        app.select_output()
+        detail = app.output_panels[mode].variables['curve']
+        def values():
+            return (float(detail.get()), app.quick_values['curve'].get(),
+                    float(app.quick_labels['curve']['text']))
+        if not app.curve_row.winfo_manager() or values() != (expected,) * 3:
+            raise AssertionError(f'{mode} curve default: {values()}')
+        app.quick_scales['curve'].set(.75)
+        if values() != (.75,) * 3:
+            raise AssertionError(f'{mode} curve edit: {values()}')
+        app.curve_reset.invoke()
+        if values() != (expected,) * 3:
+            raise AssertionError(f'{mode} curve reset: {values()}')
+    app.output_choice.set(labels[original])
+    app.select_output()
+    return defaults
+
+
+def _check_fault_export(app, root, folder):
+    # Only dialogs and elapsed time are simulated. Run the real writer, Tk
+    # button, export thread and JSON readback inside the private test profile.
+    log = app.xinput_log
+    def wait(done):
+        deadline = time.monotonic() + 5
+        while not done():
+            if time.monotonic() >= deadline:
+                raise AssertionError('Diagnostic worker did not finish')
+            root.update()
+            time.sleep(.005)
+    now = log.clock()
+    with patch.object(log, 'clock', return_value=now) as clock:
+        trace = log.begin(0, {'synthetic': True})
+        trace.record('before')
+        trace.fault('synthetic')
+        trace.record('end')
+        trace.finish()
+        wait(lambda: log.worker is None)
+        clock.return_value += 65
+        if log.error or log.recent()['events']:
+            raise AssertionError('Fault save or rolling window failed')
+        button = next(w for row in app.xinput_panel.winfo_children() for w in row.winfo_children()
+                      if w.winfo_class() == 'TButton' and '마지막 오류' in w.cget('text'))
+        dest = folder / 'export.json'
+        with (patch('xinput_app.filedialog.asksaveasfilename', return_value=str(dest)),
+              patch('xinput_app.messagebox.showinfo') as notice,
+              patch('xinput_app.messagebox.showerror') as error):
+            button.invoke()
+            wait(lambda: not app.xinput_panel.incident_export.busy)
+            error.assert_not_called()
+            notice.assert_called_once()
+        data = json.loads(dest.read_bytes())
+        if (data != json.loads(log.path.read_bytes()) or data['session'] != trace.session
+                or data['auto_save'] != 'saved' or data['first_fault']['reason'] != 'synthetic'
+                or data['events'][-1]['kind'] != 'before' or data['after_fault'][-1]['kind'] != 'end'):
+            raise AssertionError('Last fault export lost the saved event')
+        return dict(schema=data['schema'], build=data['build'], saved_and_exported=True,
+                    synthetic_fault=True, simulated_elapsed_seconds=65)
+
+
 def self_test(report, *, gui=False):
     report = Path(report).resolve()
     report.parent.mkdir(parents=True, exist_ok=True)
@@ -41,6 +105,25 @@ def self_test(report, *, gui=False):
         dsp_test(dsp_report, False)
         result['dsp_report'] = str(dsp_report)
         result['dsp_passed'] = json.loads(dsp_report.read_text(encoding='utf-8'))['passed']
+        if not result['dsp_passed']:
+            raise AssertionError('Synthetic DSP check failed')
+        if result['frozen']:
+            import ctypes
+            import hashlib
+            import studio_runtime
+            import xbox_backend
+            from ctypes import wintypes
+            get_path = ctypes.WinDLL('kernel32').GetModuleFileNameW
+            get_path.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+            get_path.restype = wintypes.DWORD
+            result['loaded_dlls'] = {}
+            for name, dll in (('native/studio_runtime.dll', studio_runtime._load_runtime(None)[1]),
+                              ('vendor/vigem/DS5LightViGEmClient.dll', xbox_backend.library())):
+                buf = ctypes.create_unicode_buffer(32768)
+                if not get_path(dll._handle, buf, len(buf)) or Path(buf.value) != Path(sys._MEIPASS) / name:
+                    raise AssertionError('Unexpected loaded DLL: ' + buf.value)
+                result['loaded_dlls'][name] = dict(path=buf.value,
+                    sha256=hashlib.sha256(Path(buf.value).read_bytes()).hexdigest())
         # Execute the live input boundary in the frozen application too. The
         # independent rational oracle lives in offline tests; here verify the
         # packaged module carries fractional phase rather than rounding each
@@ -128,6 +211,7 @@ def self_test(report, *, gui=False):
                 root.update_idletasks()
                 if events or session.snapshot().active is not None:raise AssertionError('Startup output')
                 result['startup_no_output'] = True
+                result['curve_defaults_edit_reset'] = _check_curves(app, LABELS)
                 result['legacy_studio_panel_preserved'] = bool(app.studio_window.embedded)
                 for mode, panel in app.output_panels.items():
                     original = panel.document()
@@ -247,6 +331,7 @@ def self_test(report, *, gui=False):
                 if owners or session.snapshot().owner_mode is not None:
                     raise AssertionError('Cleanup retry retained owner')
                 result['cleanup_failure_retained_and_retried'] = True
+                result['last_fault_export'] = _check_fault_export(app, root, Path(temporary))
                 # Explicitly retain each output's values across selection/save.
                 app.xinput_panel.variables['master'].set('0.42')
                 app.bridge_panel.variables['intensity'].set('137')

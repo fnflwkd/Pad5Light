@@ -62,6 +62,10 @@ class BridgeBackend:
         self._failure_reported = False
         self._state = BackendState(message='Bridge 준비 대기 · 조건부 출력 / 실기 미검증')
 
+    @property
+    def battery_source(self):
+        return getattr(self.engine, 'battery_source', None)
+
     def request_gains(self, intensity, haptics_gain):
         self.gains.lease = self._lease
         return self.gains.offer(intensity, haptics_gain)

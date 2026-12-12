@@ -1,4 +1,5 @@
 """Explicit device discovery and independent PC processing settings for HID outputs."""
+from collections import Counter
 from dataclasses import asdict
 from queue import Empty, SimpleQueue
 from threading import Thread
@@ -10,7 +11,8 @@ import rumble_diagnostics as diagnostics
 from unified_routes import ROUTES, SWITCH_MOTORS
 from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
 from unified_settings import (XInputSettingsPanel, _build_studio_controls, _restore_studio,
-                              _studio_settings, validate_hid)
+                              _studio_settings, default_curve, validate_hid)
+from xinput_pipeline import CURVE_MIN, CURVE_MAX, CURVE_STEP, validate_curve
 
 
 def discover_targets(mode):
@@ -30,7 +32,15 @@ def discover_targets(mode):
             diagnostics.publish_fault(mode, None, scan)
         if not targets:
             raise OSError(_apex_discovery_hint(scan))
-        return [(row['name'] + ' · ' + row['uuid'][-8:], row) for row in targets]
+        rows = [(row['name'] + ' · ' + row['uuid'][-8:], row) for row in targets]
+        counts = Counter(label for label, _ in rows)
+        if len(counts) != len(rows):
+            # Each verified path is unique. Number colliding labels in stable
+            # path order, without displaying paths or using labels as identity.
+            order = {path: n for n, path in enumerate(sorted(row['path'] for row in targets), 1)}
+            rows = [(f'{label} · #{order[row["path"]]}' if counts[label] > 1 else label, row)
+                    for label, row in rows]
+        return rows
     raise ValueError('Unknown HID output mode')
 
 
@@ -76,6 +86,7 @@ class HidHapticsSettingsPanel(ttk.Frame):
         self.closing = False
         self._on_change = on_change
         self._restoring = False
+        self._curve_live = False
         self._selected = None
         self._rows = []
         self._results = SimpleQueue()
@@ -90,14 +101,18 @@ class HidHapticsSettingsPanel(ttk.Frame):
         self.device.bind('<<ComboboxSelected>>', self._select_target)
         self.refresh = ttk.Button(area, text='장치 새로고침', command=on_refresh)
         self.refresh.pack(side='left', padx=(8, 0))
-        ttk.Button(self, text='진동 비교 기록·오류 로그…', command=on_diagnose).pack(anchor='w', pady=4)
+        response = ttk.Frame(self)
+        response.pack(anchor='w', pady=4)
+        self.curve_spin = self.number(response, 0, '강도 곡선 지수', 'curve',
+                                      CURVE_MIN, CURVE_MAX, default_curve(mode), CURVE_STEP)
+        ttk.Button(response, text='진동 비교 기록·오류 로그…', command=on_diagnose).grid(row=0, column=2, padx=8)
         self.editable.extend(((self.device, 'readonly'), (self.refresh, 'normal')))
         status = ttk.Label(self, textvariable=self.status)
         status.pack(anchor='w', fill='x', pady=(4, 8))
         studio_area = ttk.Frame(self)
         studio_area.pack(anchor='w')
         if mode == 'apex6pro':
-            self.number(studio_area, 15, '그립 약한 진동 보정 (100%=기존)', 'grip_boost',
+            self.number(studio_area, 16, '그립 약한 진동 보정 (100%=기존)', 'grip_boost',
                         100, 200, DEFAULT_GRIP_BOOST, 5)
         _build_studio_controls(self, studio_area)
         self.bind('<Configure>', lambda event: status.configure(wraplength=max(1, event.width - 24)))
@@ -112,19 +127,22 @@ class HidHapticsSettingsPanel(ttk.Frame):
         return {'studio': asdict(studio), 'output_device': selected, **self.transport_settings()}
 
     def transport_settings(self):
+        settings = {'curve': validate_curve(float(self.variables['curve'].get()))}
         if self.mode == 'apex6pro':
-            return {'grip_boost': validate_grip_boost(int(self.variables['grip_boost'].get()))}
-        return {}
+            settings['grip_boost'] = validate_grip_boost(int(self.variables['grip_boost'].get()))
+        return settings
 
-    def set_locked(self, locked):
-        if self.engine.busy != bool(locked):
-            XInputSettingsPanel.set_locked(self, locked)
+    def set_locked(self, locked, *, curve_live=False):
+        if self.engine.busy != bool(locked) or self._curve_live != curve_live:
+            XInputSettingsPanel.set_locked(self, locked, curve_live=curve_live)
+            self._curve_live = curve_live
 
     def restore(self, value):
         studio, selected = validate_hid(self.mode, value)
         self._restoring = True
         try:
             _restore_studio(self, studio)
+            self.variables['curve'].set(value.get('curve', default_curve(self.mode)))
             if self.mode == 'apex6pro':
                 self.variables['grip_boost'].set(value.get('grip_boost', DEFAULT_GRIP_BOOST))
             self._selected = selected
@@ -173,6 +191,10 @@ class HidHapticsSettingsPanel(ttk.Frame):
             self.status.set('장치 조회 실패 · ' + error)
         elif cleanup_only:
             self.status.set('조회 핸들 정리 완료. 새로고침 후 장치를 선택하세요.')
+        elif self._rows and self._selected is not None:
+            self.status.set('선택한 장치가 목록에 있습니다. 시작할 때 연결을 다시 확인합니다.'
+                            if self.device.current() > 0 else
+                            '선택한 장치가 목록에 없습니다. 다른 장치를 쓰려면 직접 선택하세요.')
         elif self._rows:
             self.status.set(f'연결된 후보 {len(self._rows)}개. 출력할 장치를 직접 선택하세요.')
         else:
@@ -192,6 +214,8 @@ class HidHapticsSettingsPanel(ttk.Frame):
 
     def _select_target(self, _event=None):
         if self.engine.busy or self.refreshing:
+            # A late Tk selection event has already changed the visible index.
+            self._show_targets()
             return
         index = self.device.current()
         if 0 <= index <= len(self._rows):

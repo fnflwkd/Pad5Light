@@ -3,11 +3,13 @@ import argparse
 import ctypes
 from dataclasses import asdict
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import sys
+import threading
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
@@ -15,13 +17,42 @@ from tkinter import ttk, messagebox, filedialog
 from core import Controls
 from xinput_capture import CaptureConfig, list_loopback_devices, process_capture_supported
 from xinput_engine import XInputEngine
-from xinput_output import XInputBackend, xinput_incident
+from xinput_output import XInputBackend
+from xinput_diagnostics import XInputDiagnostics, receiver_window
+from driver_state import atomic_json
 from xinput_pipeline import (StudioSettings, MotorSettings, HapticsPipeline, validate_controls,
-                             MOTOR_CURVE_REVISION, migrate_motor_curve)
+                             CURVE_MIN, CURVE_MAX, CURVE_STEP, MOTOR_CURVE_REVISION,
+                             migrate_motor_curve)
 from process_list import process_identity
 
 TITLE = 'XInputLight · 오디오햅틱 실험 빌드'
 CONFIG = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'XInputLight' / 'settings.json'
+NATIVE_AUDIO_HELP = (
+    'Native only는 PC에서 처리한 오디오를 사용합니다.\n'
+    'Replace는 합성 파형만 사용합니다.\n'
+    'Mix는 합성 파형에 이 오디오를 설정한 비율로 더합니다.\n'
+    '게임 기본 진동은 수집하거나 혼합하지 않습니다.'
+)
+
+
+def curve_backup_path(path, original):
+    """Keep distinct restored, unmarked settings without replacing a prior backup."""
+    digest = hashlib.sha256(original).hexdigest()[:16]
+    return path.with_name(f'{path.stem}.curve-{digest}.backup.json')
+
+
+def preserve_migration_source(path, original, backup_path):
+    """Before an explicit migration save, protect the bytes read at load time."""
+    if path.read_bytes() != original:
+        raise ValueError('Settings source changed since load. Reopen before saving.')
+    if backup_path.exists():
+        if backup_path.read_bytes() != original:
+            raise ValueError('Existing settings backup differs. Original preserved.')
+        return
+    with backup_path.open('xb') as backup:
+        backup.write(original)
+        backup.flush()
+        os.fsync(backup.fileno())
 
 
 class ScrollablePage(ttk.Frame):
@@ -50,15 +81,113 @@ def same_device(selection, row):
     return selection['name'] == row.get('name')
 
 
+class IncidentExport:
+    """Tk owns the chooser. A worker owns both JSON construction and file I/O."""
+    def __init__(self, root, log, valid):
+        self.root, self.log, self.valid = root, log, valid
+        self.thread = self.timer = None
+        self.token = 0
+        self.busy = False
+
+    def cancel(self):
+        self.token += 1
+        if self.timer is not None:
+            self.root.after_cancel(self.timer)
+            self.timer = None
+        self.busy = False
+
+    def start(self, last=False):
+        if self.busy or not self.valid() or self.thread and self.thread.is_alive():
+            return
+        self.busy = True
+        self.token += 1
+        token = self.token
+
+        def current():
+            return self.token == token and self.valid()
+
+        def run(work, done):
+            incomplete = object()
+            result = incomplete
+            error = None
+            def worker():
+                nonlocal error, result
+                try:
+                    result = work()
+                except Exception as exc:
+                    error = exc
+
+            def poll():
+                self.timer = None
+                if not current():
+                    self.busy = False
+                elif self.thread.is_alive():
+                    self.timer = self.root.after(30, poll)
+                elif error is not None or result is incomplete:
+                    self.busy = False
+                    messagebox.showerror('로그 저장 실패', str(error or '작업 완료 미확인'), parent=self.root)
+                else:
+                    done(result)
+
+            try:
+                self.thread = threading.Thread(target=worker, name='xinput-log-export', daemon=False)
+                self.thread.start()
+            except Exception as exc:
+                error_message = str(exc)
+                self.busy = False
+                messagebox.showerror('로그 저장 실패', error_message, parent=self.root)
+                return
+            self.timer = self.root.after(0, poll)
+
+        def choose(report):
+            if report is None:
+                self.busy = False
+                messagebox.showinfo('마지막 XInput 오류', '이 앱에서 기록한 XInput 오류가 없습니다.', parent=self.root)
+                return
+            path = filedialog.asksaveasfilename(parent=self.root,
+                title='마지막 XInput 오류 기록' if last else '최근 60초 XInput 이상 진동 로그',
+                initialfile='last-xinput-error.json' if last else 'xinput-rumble-incident.json',
+                defaultextension='.json', filetypes=[('JSON', '*.json')])
+            if not path or not current():
+                self.busy = False
+                return
+            def saved(_):
+                self.busy = False
+                note = '로그를 저장했습니다.'
+                if report['receiver']['status'] == 'E_start_5':
+                    note += ' USB 추적 권한이 없어 앱 기록만 포함합니다.'
+                messagebox.showinfo('로그 저장 완료', note, parent=self.root)
+            run(lambda: atomic_json(path, report, allow_nan=False), saved)
+
+        if last:
+            run(self.log.last_report, choose)
+            return
+        snapshot, observer = self.log.manual_window()
+        def read():
+            report = self.log.recent(snapshot=snapshot)
+            report['receiver'] = receiver_window(observer, snapshot[0], report['events'])
+            return report
+        if observer and observer.state in ('starting', 'observing'):
+            # UCX can deliver its final buffer after the button was pressed.
+            self.timer = self.root.after(1500, lambda: run(read, choose))
+        else:
+            run(read, choose)
+
+
 class App:
     def __init__(self, root, *, load_config=True, enumerate_devices=True):
         self.root = root
         root.title(TITLE)
         root.geometry('850x720')
         root.minsize(780, 650)
-        self.engine = XInputEngine()
+        self.xinput_log = XInputDiagnostics(CONFIG.parent)
+        self.engine = XInputEngine(diagnostics=self.xinput_log)
+        self.incident_export = IncidentExport(root, self.xinput_log, lambda: not self.closing)
         self.devices = []
         self._saved_device = None
+        self._loaded_config = {}
+        self._config_error = None
+        self._curve_original = None
         self.editable = []
         self.variables = {}
         self.closing = False
@@ -96,10 +225,12 @@ class App:
         self.refresh_button.grid(row=4, column=1, sticky='e', padx=10, pady=6)
         self.editable.append((self.refresh_button, 'normal'))
         self.number(p, 5, '게임 PID', 'pid', 1, 2147483647, 1)
-        self.choice(p, 6, '게임 캡처 채널', 'process_channels', ('2', '6', '8'), '6')
-        ttk.Label(p, text='게임별 캡처는 시작 시 실제 지원 여부를 확인합니다. 실패 시 자동 전환하지 않습니다.',
+        self.choice(p, 6, '게임 프로세스 요청 채널', 'process_channels', ('2', '6', '8'), '6')
+        ttk.Label(p, text='장치 전체는 재생 장치의 캡처 형식을 따릅니다. 게임별 캡처 실패 시 자동 전환하지 않습니다.\n'
+                  '2채널은 좌우만 사용합니다. 센터·후방·LFE 합산과 제한은 5.1·7.1에서만 적용됩니다.\n'
+                  '7.1은 0x63f 배치에서 후방과 측면을 좌우별로 평균해 더합니다.',
                   wraplength=720).grid(row=7, column=0, columnspan=2, sticky='w', pady=6)
-        self.check(p, 8, 'PC 필터 끄기 (Studio 처리는 계속 실행)', 'bypass', True)
+        self.check(p, 8, 'PC 필터 끄기 (Studio 처리는 계속 실행)', 'bypass', False)
         self.number(p, 9, 'PC 억제 강도 (0~1)', 'strength', 0, 1, .55, .05)
         checks = ttk.Frame(p)
         checks.grid(row=10, column=0, columnspan=2, sticky='w', pady=6)
@@ -123,13 +254,14 @@ class App:
         self.import_button = ttk.Button(p, text='Studio 프로필의 오디오 설정 가져오기…', command=self.import_profile)
         self.import_button.grid(row=13, column=0, columnspan=2, sticky='w', pady=5)
         self.editable.append((self.import_button, 'normal'))
-        ttk.Label(p, text='초기값은 저장소의 참고 프로필입니다. Native는 PC 처리 PCM의 복제이며 게임 진동 입력이 아닙니다.',
+        ttk.Label(p, text='초기값은 저장소의 참고 프로필입니다.\n' + NATIVE_AUDIO_HELP,
                   wraplength=720).grid(row=14, column=0, columnspan=2, sticky='w')
         p = self.pages[2]
         m = MotorSettings()
         for row, (label, key, lo, hi, step) in enumerate((
             ('전체 출력 (0~1)', 'master', 0, 1, .05), ('저주파 모터 배율', 'motor_low_gain', 0, 2, .1),
-            ('고주파 모터 배율', 'motor_high_gain', 0, 2, .1), ('강도 곡선 지수', 'curve', .25, 4, .05),
+            ('고주파 모터 배율', 'motor_high_gain', 0, 2, .1),
+            ('강도 곡선 지수', 'curve', CURVE_MIN, CURVE_MAX, CURVE_STEP),
             ('에너지 평활 시간 (ms)', 'energy_ms', 5, 100, 1), ('출력 갱신 간격 (ms)', 'update_ms', 5, 50, 1),
             ('입력 만료 시간 (ms)', 'stale_ms', 50, 1000, 10))):
             source = key.replace('motor_', '')
@@ -149,7 +281,9 @@ class App:
         self.start_button = ttk.Button(buttons, text='시작', command=self.start)
         self.start_button.pack(side='left', ipadx=25, ipady=5)
         ttk.Button(buttons, text='정지', command=self.engine.stop).pack(side='left', padx=10, ipadx=25, ipady=5)
-        ttk.Button(buttons, text='이상 진동 로그 저장…', command=self.export_incident).pack(side='left')
+        ttk.Button(buttons, text='최근 60초 로그 저장…', command=self.export_incident).pack(side='left')
+        ttk.Button(buttons, text='마지막 오류 내보내기…',
+                   command=lambda: self.incident_export.start(last=True)).pack(side='left')
         ttk.Label(buttons, text='설정은 다음 시작부터 적용 · Esc = 정지').pack(side='right')
         root.bind('<Escape>', lambda _: self.engine.stop())
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -161,14 +295,17 @@ class App:
 
     def number(self, parent, row, label, key, lo, hi, default, step=1):
         var = self.variables[key] = tk.StringVar(value=str(default))
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky='w', pady=3)
+        from ui_help import field_label
+        field_label(parent,row,label,key)
         widget = ttk.Spinbox(parent, textvariable=var, from_=lo, to=hi, increment=step, width=16)
         widget.grid(row=row, column=1, sticky='e', padx=10, pady=3)
         self.editable.append((widget, 'normal'))
+        return widget
 
     def choice(self, parent, row, label, key, values, default):
         var = self.variables[key] = tk.StringVar(value=default)
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky='w', pady=3)
+        from ui_help import field_label
+        field_label(parent,row,label,key)
         widget = ttk.Combobox(parent, textvariable=var, values=values, state='readonly', width=20)
         widget.grid(row=row, column=1, sticky='e', padx=10, pady=3)
         self.editable.append((widget, 'readonly'))
@@ -217,7 +354,7 @@ class App:
         errors = []
         try:
             self.devices = list_loopback_devices()
-            names = [f"{d['index']}: {d['name']}" for d in self.devices]
+            names = [f"{d['index']}: {d.get('maxInputChannels', '?')}ch · {d['name']}" for d in self.devices]
             self.device['values'] = names
             if names:
                 if self._saved_device is None:
@@ -279,35 +416,7 @@ class App:
             messagebox.showerror('시작할 수 없습니다', str(exc), parent=self.root)
 
     def export_incident(self):
-        import time
-        import xinput_receiver
-        marker = time.perf_counter()
-        report = xinput_incident(marker)
-        observer = xinput_receiver.latest
-        def save():
-            report['receiver'] = (observer.report(marker, report['events']) if observer else
-                                  dict(status='not_started', observations=[]))
-            App._save_incident(self, report)
-        if observer and observer.state in ('starting', 'observing'):
-            # Let UCX deliver its one-second real-time buffers. The button
-            # timestamp is fixed before this wait or the save dialog.
-            self.root.after(1500, save)
-        else:
-            save()
-
-    def _save_incident(self, report):
-        from driver_state import atomic_json
-        path = filedialog.asksaveasfilename(parent=self.root, title='최근 60초 XInput 이상 진동 로그',
-                                            initialfile='xinput-rumble-incident.json',
-                                            defaultextension='.json', filetypes=[('JSON', '*.json')])
-        if path:
-            try:
-                atomic_json(path, report, allow_nan=False)
-                if report['receiver']['status'] == 'E_start_5':
-                    messagebox.showinfo('로그 저장 완료', 'USB 추적 권한이 없어 앱 기록만 저장했습니다. '
-                                        '다음 재현 전 앱을 관리자 권한으로 실행하세요.', parent=self.root)
-            except OSError as exc:
-                messagebox.showerror('로그 저장 실패', str(exc), parent=self.root)
+        self.incident_export.start()
 
     def import_profile(self):
         if self.closing or self.engine.busy:
@@ -334,24 +443,32 @@ class App:
             messagebox.showerror('프로필 오류', str(exc), parent=self.root)
 
     def save(self):
+        if self._config_error is not None:
+            raise ValueError('저장된 설정 오류 · 원본 보존 · ' + self._config_error)
+        self.settings()
         self._remember_device()
-        CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        temporary = CONFIG.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'version': 1, 'motor_curve_revision': MOTOR_CURVE_REVISION,
-                                        'device': self._saved_device,
-                                        'values': {k: v.get() for k, v in self.variables.items()}},
-                                        ensure_ascii=False, indent=2), encoding='utf-8')
-        temporary.replace(CONFIG)
+        values = dict(self._loaded_config.get('values', {}))
+        values.update({k: v.get() for k, v in self.variables.items()})
+        data = dict(self._loaded_config, version=1, motor_curve_revision=MOTOR_CURVE_REVISION,
+                    device=self._saved_device, values=values)
+        if self._curve_original is not None:
+            preserve_migration_source(CONFIG, self._curve_original, curve_backup_path(CONFIG, self._curve_original))
+        atomic_json(CONFIG, data, allow_nan=False)
+        self._loaded_config = data
+        self._curve_original = None
 
     def load(self):
-        if not CONFIG.exists():
-            return
         saved = {k: v.get() for k, v in self.variables.items()}
         saved_device = self._saved_device
         try:
-            data = json.loads(CONFIG.read_text(encoding='utf-8'))
-            if type(data.get('version')) is not int or data.get('version') != 1 or not isinstance(data.get('values'), dict):
+            if not CONFIG.exists():
+                return
+            original = CONFIG.read_bytes()
+            data = json.loads(original.decode('utf-8'))
+            if (not isinstance(data, dict) or type(data.get('version')) is not int
+                    or data.get('version') != 1 or not isinstance(data.get('values'), dict)):
                 raise ValueError('지원하지 않는 설정 파일')
+            json.dumps(data, allow_nan=False)
             selected = data.get('device')
             if selected is not None:
                 if (not isinstance(selected, dict) or not isinstance(selected.get('name'), str)
@@ -367,11 +484,15 @@ class App:
                     self.variables[key].set(value)
             self.settings()
             self._saved_device = selected
+            self._loaded_config = data
+            self._curve_original = original if 'motor_curve_revision' not in data else None
+            self._config_error = None
         except Exception as exc:
             self._saved_device = saved_device
             for key, value in saved.items():
                 self.variables[key].set(value)
-            self.status.set('저장된 설정을 읽지 못해 초기값 사용: ' + str(exc))
+            self._config_error = str(exc) or type(exc).__name__
+            self.status.set('저장된 설정을 읽지 못해 초기값 사용 · 원본 보존 · ' + self._config_error)
 
     def _set_locked(self, locked):
         if locked == self._locked:
@@ -391,6 +512,10 @@ class App:
         state = self.engine.snapshot()
         if busy or was_locked or state.error or state.packets:
             self.status.set(state.error or f'{state.message} · {state.packets} 패킷 · 처리 {state.processing_ms:.2f}ms')
+        self.xinput_log.ui_poll()
+        notice = self.xinput_log.save_message()
+        if notice:
+            self.status.set((state.error or state.message) + ' · ' + notice)
         self.meter.set(f'입력 {state.peak:.0%}   저주파 모터 {state.low:.0%}   고주파 모터 {state.high:.0%}')
         self._poll_after = self.root.after(100, self.poll)
 
@@ -403,11 +528,13 @@ class App:
             self.root.after_cancel(self._poll_after)
             self._poll_after = None
         self.engine.stop()
+        self.incident_export.cancel()
         self.status.set('출력 정지 · 캡처 정리 중')
         self._finish_close()
 
     def _finish_close(self):
-        if self.engine.busy:
+        if (self.engine.busy or self.xinput_log.saving
+                or self.incident_export.thread and self.incident_export.thread.is_alive()):
             self.root.after(100, self._finish_close)
         elif not self.engine.close(timeout=0):
             self.closing = False
@@ -415,6 +542,9 @@ class App:
             messagebox.showerror('정리 실패', (self.engine.snapshot().error or '장치 정리를 확인할 수 없습니다.')
                                  + '\n창 닫기를 다시 시도하면 장치 정리를 재시도합니다.', parent=self.root)
             self._poll_after = self.root.after(100, self.poll)
+        elif self.xinput_log.saving:
+            # A successful owner cleanup can enqueue its final zero/close revision.
+            self.root.after(100, self._finish_close)
         else:
             self.root.destroy()
 

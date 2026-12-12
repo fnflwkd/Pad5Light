@@ -13,7 +13,6 @@ https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputgetst
 from __future__ import annotations
 
 import ctypes
-from collections import deque
 from dataclasses import dataclass
 import math
 from numbers import Real
@@ -22,23 +21,15 @@ import threading
 import time
 from typing import Callable, Protocol
 
-# Rolling host-side observations. No audio samples or device identifiers.
-_recent_events = deque(maxlen=32768)
-_events_lock = threading.Lock()
+from xinput_diagnostics import default_log, exception_fields
 
 
 def record_xinput_event(kind, slot, **fields):
-    with _events_lock:
-        _recent_events.append(dict(qpc=time.perf_counter(), kind=kind, slot=slot, **fields))
+    default_log.record(kind, slot, **fields)
 
 
 def xinput_incident(marker=None):
-    with _events_lock:
-        marker = time.perf_counter() if marker is None else marker
-        recent = [row for row in _recent_events if marker - 60 <= row['qpc'] <= marker]
-    return dict(schema=2, route='xinput', marked_unix=time.time()-(time.perf_counter()-marker), window_seconds=60,
-                events=[dict(ms_before_marker=round((marker-row['qpc'])*1000, 2),
-                             **{k:v for k,v in row.items() if k != 'qpc'}) for row in recent])
+    return default_log.recent(marker)
 
 
 ERROR_DEVICE_NOT_CONNECTED = 1167
@@ -99,6 +90,7 @@ class XInputBackend:
     """Thin Windows system-DLL adapter. Construction never starts vibration."""
 
     def __init__(self):
+        self.trace = None
         if os.name != "nt":
             raise OSError("XInput output requires Windows")
         self.dll_name = ""
@@ -145,8 +137,18 @@ class XInputBackend:
             if type(value) is not int or not 0 <= value <= 65535:
                 raise ValueError("XInput motor values must be integers from 0 to 65535")
         vibration = _Vibration(low_frequency, high_frequency)
+        if self.trace:
+            self.trace.stage('output', 'setstate_enter', low=low_frequency, high=high_frequency)
+        entered = time.perf_counter()
         code = int(self._set_state(slot, ctypes.byref(vibration)))
-        record_xinput_event('XInputSetState', slot, low=low_frequency, high=high_frequency, result=code)
+        returned = time.perf_counter()
+        values = dict(low=low_frequency, high=high_frequency, result=code,
+                      enter_qpc=entered, return_qpc=returned, duration_ms=(returned-entered)*1000)
+        if self.trace:
+            self.trace.record('XInputSetState', **values)
+            self.trace.stage('output', 'setstate_return', result=code)
+        else:
+            record_xinput_event('XInputSetState', slot, **values)
         if code:
             raise XInputError(code, "XInputSetState", slot)
 
@@ -199,8 +201,36 @@ class RumbleOutput:
         self._desired = (0, 0)
         self._sent = (0, 0)
         self._input_time: float | None = None
+        self._cancel_events: tuple[threading.Event, ...] = ()
+        self.trace = None
         self._thread = threading.Thread(target=self._run, name="xinput-output", daemon=True)
         self._thread.start()
+
+    def attach_trace(self, trace):
+        self.trace = trace
+        if isinstance(self.backend, XInputBackend):
+            self.backend.trace = trace
+
+    def bind_cancellation(self, stop: threading.Event, lease: threading.Event | None,
+                          fault: threading.Event | None = None) -> None:
+        # Lease invalidation and capture/DSP faults can both precede close()
+        # on another thread. The periodic writer must see them directly.
+        with self._lock:
+            self._cancel_events = tuple(event for event in (stop, lease, fault) if event is not None)
+
+    def _cancelled_locked(self) -> bool:
+        if not any(event.is_set() for event in self._cancel_events):
+            return False
+        self._stop_locked("cancelled")
+        return True
+
+    def _watchdog_locked(self) -> bool:
+        if self._cancelled_locked():
+            return True
+        if self._input_time is not None and self._clock() - self._input_time >= self.stale_timeout:
+            self._stop_locked("stale input", check="watchdog", expired_at=self._input_time)
+            return True
+        return False
 
     def arm(self, slot: int) -> None:
         slot = _slot(slot)
@@ -210,12 +240,19 @@ class RumbleOutput:
             if self._armed or self._sent != (0, 0) or self._zero_pending:
                 if not self._stop_locked("rearming"):
                     raise OSError(self._error)
+            if self._cancelled_locked():
+                return
             try:
-                if not self.backend.is_connected(slot):
+                connected = self.backend.is_connected(slot)
+                if self._cancelled_locked():
+                    return
+                if not connected:
                     raise XInputError(ERROR_DEVICE_NOT_CONNECTED, "XInputGetState", slot)
                 self._zero_pending = True
                 self.backend.set_state(slot, 0, 0)
             except Exception as exc:
+                if self.trace:
+                    self.trace.fault(getattr(exc, 'operation', 'arm_error'), **exception_fields(exc))
                 self._armed = False
                 self._slot = slot
                 self._reason = "arm failed"
@@ -223,13 +260,15 @@ class RumbleOutput:
                 self._endpoint_absent = self._is_disconnected(exc)
                 raise
             self._slot = slot
-            self._armed = True
-            self._reason = "waiting for input"
             self._error = None
             self._endpoint_absent = False
             self._zero_pending = False
             self._input_time = None
             self._desired = self._sent = (0, 0)
+            if self._cancelled_locked():
+                return
+            self._armed = True
+            self._reason = "waiting for input"
         self._wake.set()
 
     def submit(self, low_frequency: float, high_frequency: float, *,
@@ -253,15 +292,21 @@ class RumbleOutput:
             self.stop("invalid motor input")
             raise
         with self._lock:
-            if not self._armed or self._closed:
+            if not self._armed or self._closed or self._cancelled_locked():
                 return False
             now = self._clock()
             source_time = now if source_time is None else source_time
             if source_time > now:
                 self._stop_locked("invalid input timestamp")
                 raise ValueError("captured_at must not be in the future")
-            if now - source_time >= self.stale_timeout:
-                self._stop_locked("stale input")
+            # A delayed watchdog may lose the lock race to a fresh packet.
+            # Never let it overwrite a deadline that has already elapsed.
+            expired = self._input_time is not None and now - self._input_time >= self.stale_timeout
+            if expired or now - source_time >= self.stale_timeout:
+                if self.trace:
+                    self.trace.record('submit', accepted=False, reason='stale input', captured_qpc=source_time)
+                self._stop_locked("stale input", check="submit_previous" if expired else "submit",
+                                  expired_at=self._input_time if expired else source_time)
                 return False
             if self._input_time is not None and source_time < self._input_time:
                 return False
@@ -270,8 +315,13 @@ class RumbleOutput:
             self._reason = "running"
             return True
 
-    def _stop_locked(self, reason: str) -> bool:
+    def _stop_locked(self, reason: str, *, check=None, expired_at=None) -> bool:
         was_armed = self._armed
+        if self.trace:
+            self.trace.record('disarm', reason=reason, was_armed=was_armed, captured_qpc=self._input_time)
+            if was_armed and reason in ('stale input', 'invalid input timestamp', 'invalid motor input'):
+                self.trace.fault(reason, captured_qpc=self._input_time, expiry_check=check,
+                                 expired_pcm_qpc=expired_at)
         self._armed = False
         self._reason = reason
         self._desired = (0, 0)
@@ -279,11 +329,17 @@ class RumbleOutput:
         if self._slot is not None and (was_armed or self._sent != (0, 0) or self._zero_pending):
             try:
                 self._zero_pending = True
+                if self.trace:
+                    self.trace.record('zero_requested', reason=reason)
                 self.backend.set_state(self._slot, 0, 0)
+                if self.trace:
+                    self.trace.record('zero_returned', reason=reason)
                 self._sent = (0, 0)
                 self._endpoint_absent = False
                 self._zero_pending = False
             except Exception as exc:
+                if self.trace:
+                    self.trace.fault('zero_failed', **exception_fields(exc))
                 self._error = str(exc)
                 self._endpoint_absent = self._is_disconnected(exc)
                 return False
@@ -306,15 +362,19 @@ class RumbleOutput:
 
     def _run(self) -> None:
         while True:
-            self._wake.wait(self.update_interval)
+            scheduled = time.perf_counter() + self.update_interval
+            signalled = self._wake.wait(self.update_interval)
+            woke = time.perf_counter()
             self._wake.clear()
             with self._lock:
                 if self._closed:
                     return
                 if not self._armed:
                     continue
-                if self._input_time is not None and self._clock() - self._input_time >= self.stale_timeout:
-                    self._stop_locked("stale input")
+                if self.trace:
+                    self.trace.stage('output', 'wake', scheduled_qpc=scheduled, wake_qpc=woke)
+                    self.trace.record('output_wake', scheduled_qpc=scheduled, wake_qpc=woke, signalled=signalled)
+                if self._watchdog_locked():
                     continue
                 try:
                     # A periodic write also detects disconnects at constant
@@ -324,7 +384,12 @@ class RumbleOutput:
                     self._sent = self._desired
                     self._endpoint_absent = False
                     self._zero_pending = self._sent != (0, 0)
+                    # A blocked call can outlive Stop or the PCM deadline.
+                    # Attempt zero on return before releasing the write lock.
+                    self._watchdog_locked()
                 except Exception as exc:
+                    if self.trace:
+                        self.trace.fault(getattr(exc, 'operation', 'output_error'), **exception_fields(exc))
                     self._error = str(exc)
                     self._endpoint_absent = self._is_disconnected(exc)
                     self._stop_locked("output error")

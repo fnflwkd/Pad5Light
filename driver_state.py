@@ -2,15 +2,53 @@
 import json,os,tempfile,subprocess
 from pathlib import Path
 
-def atomic_json(path,data,*,allow_nan=True):
-    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    temp=None
+_UNCHECKED = object()
+
+
+def check_settings_source(path, expected):
+    """Check the original bytes, including the case of a previously absent file."""
     try:
-        with tempfile.NamedTemporaryFile('w',encoding='utf-8',dir=path.parent,delete=False) as f:
-            temp=Path(f.name);json.dump(data,f,ensure_ascii=False,allow_nan=allow_nan);f.flush();os.fsync(f.fileno())
-        os.replace(temp,path);temp=None
+        current = path.read_bytes()
+    except FileNotFoundError:
+        current = None
+    if current != expected:
+        raise ValueError(f'{path.name} 파일이 변경되었습니다. 앱을 다시 열어 설정을 확인하세요.')
+
+
+def atomic_json(path, data, *, allow_nan=True, staging_path=None, expected_source=_UNCHECKED):
+    """Replace after flush/fsync. A fixed staging path requires caller-owned exclusion.
+
+    Settings stores can request a last-moment comparison and receive the
+    committed bytes for their next save. This is not a cross-process lock.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if staging_path is None:
+        stream = tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False)
+    else:
+        # Exclusive creation avoids following an unexpected existing staging file.
+        stream = Path(staging_path).open('x', encoding='utf-8')
+    temp = Path(stream.name)
+    written = None
+    try:
+        with stream:
+            if expected_source is _UNCHECKED:
+                json.dump(data, stream, ensure_ascii=False, allow_nan=allow_nan)
+            else:
+                # Single-line JSON has no literal newlines for text I/O to translate.
+                payload = json.dumps(data, ensure_ascii=False, allow_nan=allow_nan)
+                written = payload.encode('utf-8')
+                stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if expected_source is not _UNCHECKED:
+            check_settings_source(path, expected_source)
+        os.replace(temp, path)
+        temp = None
+        return written
     finally:
-        if temp is not None:temp.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 def powershell():
     return str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe')
@@ -47,7 +85,18 @@ class RebootGate:
 def prune_xbox_logs(directory,current,keep=30):
     """Bound only our UUID logs; never touch user-selected or installer logs."""
     import re
-    directory=Path(directory);current=Path(current)
-    owned=[p for p in directory.iterdir() if p.is_file() and re.fullmatch(r'xbox-[0-9a-f]{32}(?:\.previous)?\.log',p.name)]
-    others=sorted((p for p in owned if p!=current),key=lambda p:p.stat().st_mtime,reverse=True)
-    for p in others[max(0,keep-1):]:p.unlink()
+    import stat
+    current = Path(current)
+    others = []
+    for path in Path(directory).iterdir():
+        if path == current or not re.fullmatch(r'xbox-[0-9a-f]{32}(?:\.previous)?\.log', path.name):
+            continue
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            others.append((info.st_mtime, path))
+    others.sort(key=lambda item: item[0], reverse=True)
+    for _, path in others[max(0, keep - 1):]:
+        path.unlink(missing_ok=True)

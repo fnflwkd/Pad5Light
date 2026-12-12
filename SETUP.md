@@ -9,9 +9,9 @@ Have a Studio-compatible dongle, DualSense, Windows PC and the extracted release
 1. **Prepare Studio:** Follow the official instructions below only if Studio is not installed. A working setup does not need resetting or reflashing for DS5 Light. Back up existing settings first.
 2. **Find the two profiles:** Open studio-presets in the extracted ZIP. Use Audio-Haptics.profile.json and DS-Native.profile.json. Do not use the full-slot Restore command for these files.
 3. **Store both in Studio:** Open the [Studio configuration portal](https://artzox.github.io/DS5Dongle-Studio/ds5-config-portal.html) and use Connect. For older firmware, use the portal paired with that release. Back up your own slots. Use Import Profile for Audio-Haptics.profile.json, then Save to Device. In Slots, save the current settings to a slot you choose and name it Audio Haptics. Repeat with DS-Native.profile.json in a different slot. Saving over an occupied slot replaces that slot. Specific slot numbers are not required.
-4. **Start audio haptics:** Activate Audio Haptics in Studio. Open Pad5Light.exe. Turn on the PC suppression filter and choose Balanced. The shipped default has the filter off, so enable it for additional suppression.
-5. **Select the game:** Start your game. While DS5 Light is stopped, choose Selected game only, Refresh, and the actual game executable. Choose the needed channel format, then Start. Whole device includes all apps playing on that endpoint and is also an option when game-only capture is unavailable. Channel-format details are explained below.
-6. **Save and switch back:** Save PC settings in a game preset. For native-haptics games, stop or close DS5 Light and activate DS Native in Studio. Switching the PC filter off alone does not stop forwarding audio.
+4. **Start audio haptics** Activate Audio Haptics in Studio. Run Pad5Light.exe and choose DS5Light. New configurations enable PC suppression at 55%. A saved Off setting stays off.
+5. **Select the game:** Start your game. While Pad5Light is stopped, choose Selected game only, Refresh, and the actual game executable. Choose the needed channel format, then Start. Whole device includes all apps playing on that endpoint and is also an option when game-only capture is unavailable. Channel-format details are explained below.
+6. **Save and switch back:** Save PC settings in a game preset. For native-haptics games, stop or close Pad5Light and activate DS Native in Studio. Switching the PC filter off alone does not stop forwarding audio.
 
 DS Native is the contributor's configuration. To restore your own previous setup exactly, use your own backup or preserved slot. Imported profiles also contain trigger/device settings. See the [profile instructions](studio-presets/README.txt).
 
@@ -26,7 +26,7 @@ Signal path: copy of game audio → DS5 Light channel selection and PC filter �
 - Firmware is not bundled here. A flash_nuke reset is not a routine installation/update requirement. Back up existing slots in the portal before changing settings.
 
 ## 2. Prepare a Studio slot
-PC presets and Studio dongle slots are **separate**. Loading a preset in DS5 Light does not activate a Studio slot.
+PC game presets and Studio dongle slots are **separate**. Loading a preset leaves the Studio slot unchanged. To use saved Studio values, read the current device settings and select **화면에 불러오기** in Output Settings. Review the values before saving to the current profile with **현재 프로필에 저장**.
 
 Importing the supplied profile already includes the values below; you do not need to enter them again. To preserve existing slots, save the two profiles in separate empty slots.
 
@@ -62,17 +62,17 @@ Speaker Volume and Speaker Gain are both 0 in the supplied profile. They are alr
 1. Keep game audio playing through your usual speakers/headphones.
 2. Extract the entire Windows x64 ZIP and run Pad5Light.exe and select Studio / DS5Light, retaining the _internal folder.
 3. Choose Whole device or Selected game only. For game-only capture, start the game, refresh and select its actual executable. Whole-device capture also includes other apps playing on that endpoint.
-4. Check the input and DualSense output under Connection & help. Compare your Windows/game channel setup with the app's requested/actual capture format. The app does not automatically read in-game audio settings.
-5. Select Start. **The PC filter is off by default.** Enable it and start with Balanced if you want additional suppression. Rear, Center and LFE switches apply to 6ch input only.
+4. Check the input and DualSense output in the app. Compare your Windows/game channel setup with the app's requested/actual capture format. The app does not automatically read in-game audio settings.
+5. Select Start. The PC filter starts **enabled at 55%** on a fresh installation. Check your saved filter setting if upgrading.
 6. Save your PC settings in a game preset slot. Ensure the corresponding Studio slot is also active when using it later.
 
 
 ### Choose the channel format
 
-- **Whole device:** The actual Windows capture format determines whether 5.1 or stereo is available. Automatic device selection detects the format after starting.
-- **Selected game only:** While stopped, choose `5.1 channels (Home theater)` or `2 channels (Stereo)` to match your game audio setting. This requests a capture format; it does not detect the game's internal setting.
-- Rear L/R, Center and LFE can be toggled with actual 6ch input and are disabled for 2ch. All three are enabled in the shipped default configuration.
-- Per-game capture availability depends on your Windows environment. If it cannot start, read the error; select Whole device yourself if you want all audio.
+- **Whole device** follows the Windows capture format. Automatic device selection detects the format after starting.
+- **Selected game only** lets you request stereo, 5.1 or 7.1 while stopped. Check the game settings separately.
+- Rear L/R, Center and LFE switches apply to six or eight channels and are disabled for stereo.
+- Per-game capture requires Windows build 20348 or later. If it fails, read the error. Choose Whole device yourself to capture all audio.
 
 ## 4. Adjust haptics and troubleshoot
 - Try disabling Center for dialogue vibration or LFE for music bass. Dialogue/music can also exist in other channels.

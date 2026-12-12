@@ -172,6 +172,7 @@ class BridgeControlObserver:
         self.reports = None
         self.path = None
         self.expected = None
+        self.battery_source = None
 
     def open(self):
         if self.reports is not None:
@@ -183,7 +184,7 @@ class BridgeControlObserver:
         self.path = matches[0]
         self.reports = self._factory(self.path)  # debt before partial open
         self.reports.open()
-        self.expected = self._read(initial=True)
+        self.expected, self.battery_source = self._read(initial=True)
         return self.expected
 
     def _read(self, *, initial=False):
@@ -198,15 +199,17 @@ class BridgeControlObserver:
         after = parse_device_state(second, identity, initial=initial)
         if replace(before, uptime=after.uptime) != after or after.uptime < before.uptime:
             raise OSError('Bridge state changed during observation')
-        return after
+        # Keep mutable charge out of the controller/profile identity comparison.
+        return after, second[9:11]
 
     def check(self):
         if self.reports is None or self.expected is None:
             raise OSError('Bridge control is not open')
-        actual = self._read()
+        actual, battery = self._read()
         if replace(self.expected, uptime=actual.uptime) != actual or actual.uptime < self.expected.uptime:
             raise OSError('Bridge 설정·장치·연결 또는 다른 출력이 변경되었습니다; 명시적으로 다시 시작하세요')
         self.expected = actual
+        self.battery_source = battery
         return actual
 
     def close(self):
@@ -215,4 +218,5 @@ class BridgeControlObserver:
                 return False
             self.reports = None
         self.expected = None
+        self.battery_source = None
         return True

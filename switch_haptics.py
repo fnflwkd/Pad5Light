@@ -12,6 +12,8 @@ import time
 
 import numpy as np
 import rumble_diagnostics
+from xinput_pipeline import (MOTOR_CURVE_DEFAULT, WAVEFORM_CURVE_DEFAULT,
+                             MotorAdapter, MotorSettings, validate_curve)
 
 
 NINTENDO_VID = 0x057E
@@ -20,6 +22,7 @@ FRAME_SAMPLES = 1920
 NEUTRAL = bytes.fromhex('00 01 40 40') * 2
 _BT_REPORT_BYTES = 49
 _MIN_WRITE_INTERVAL = .030
+_DEFAULT_CURVE = object()  # The default depends on the selected motor mode.
 # Frames do not overlap. Weight time samples equally so transients at either
 # end contribute their full energy. Parseval weights count both frequency
 # signs, except for the unpaired DC and Nyquist bins.
@@ -43,15 +46,22 @@ def _validate_frame(waveform):
         raise ValueError('Switch output needs 1920 finite stereo float32 samples at 48 kHz')
 
 
-def encode_waveform(waveform):
+def encode_waveform(waveform, curve=WAVEFORM_CURVE_DEFAULT):
     """Encode a 40-ms block of signed Studio waveform as two actuator requests."""
     _validate_frame(waveform)
+    curve = validate_curve(curve)
     spectrum = np.fft.rfft(waveform.astype(np.float64), axis=0)
     power = np.abs(spectrum) ** 2 * _POWER_WEIGHTS[:, None]
     bands = np.sqrt([power[:_CROSSOVER_BIN].sum(axis=0), power[_CROSSOVER_BIN:].sum(axis=0)])
     # Limit the sum of simultaneous band amplitudes for each side, preserving
     # their balance. This is a conservative starting level for unmeasured pads.
     bands *= .5 / np.maximum(1., bands.sum(axis=0))
+    if curve != 1.:
+        # The louder grip sets one gain for both grips and both carriers.
+        # Normalize its sum by the 0.5 ceiling before applying the exponent.
+        envelope = 2. * float(bands.sum(axis=0).max())
+        if 0. < envelope < 1.:
+            bands *= envelope ** (curve - 1.)
     return _pack_amplitudes(bands)
 
 
@@ -67,15 +77,21 @@ def _pack_amplitudes(bands):
 
 class RotaryEncoder:
     """One audio-derived intensity for both grips of a Pro-compatible ERM pad."""
-    def __init__(self):
+    def __init__(self, curve=MOTOR_CURVE_DEFAULT):
+        self.curve = validate_curve(curve)
         # First construction loads scipy.signal. Do it on the output worker
         # before capture opens and the first 150 ms audio deadline starts.
         self.motor = self._new_motor()
 
-    @staticmethod
-    def _new_motor():
-        from xinput_pipeline import MotorAdapter, MotorSettings
-        return MotorAdapter(MotorSettings(low_gain=1., high_gain=1.))
+    def _new_motor(self):
+        return MotorAdapter(MotorSettings(low_gain=1., high_gain=1., curve=self.curve))
+
+    def set_curve(self, value):
+        # Preserve smoothing on live changes and the selected curve on reset.
+        curve = validate_curve(value)
+        if self.motor is not None:
+            self.motor.set_curve(curve)
+        self.curve = curve
 
     def reset(self):
         self.motor = None
@@ -232,7 +248,8 @@ _discovery_handle = None
 def _close_discovery_handle():
     global _discovery_handle
     if _discovery_handle is not None:
-        _discovery_handle.close()
+        if _discovery_handle.close() is False:
+            raise OSError('Switch discovery handle close unconfirmed')
         _discovery_handle = None
 
 
@@ -277,11 +294,16 @@ class SwitchTransport:
 
     # Python 3.12's Windows monotonic clock uses 15.625-ms GetTickCount64.
     # QPC is required so a coarse tick cannot shorten the 30-ms wire guard.
-    def __init__(self, target, *, motor_mode='linear', hid_module=None, clock=None, sleep=time.sleep):
+    def __init__(self, target, *, motor_mode='linear', curve=_DEFAULT_CURVE,
+                 hid_module=None, clock=None, sleep=time.sleep):
         self.target = target if isinstance(target, SwitchTarget) else SwitchTarget.from_document(target)
         if motor_mode not in ('linear', 'rotary'):
             raise ValueError('Unknown Switch motor mode')
-        self.rotary = RotaryEncoder() if motor_mode == 'rotary' else None
+        if curve is _DEFAULT_CURVE:
+            curve = MOTOR_CURVE_DEFAULT if motor_mode == 'rotary' else WAVEFORM_CURVE_DEFAULT
+        self.rotary = RotaryEncoder(curve) if motor_mode == 'rotary' else None
+        if self.rotary is None:
+            self._linear_curve = validate_curve(curve)
         self.prefer_current_frame = self.rotary is not None
         self._hid = hid_module
         self._clock = time.perf_counter if clock is None else clock
@@ -290,7 +312,9 @@ class SwitchTransport:
         self._device = None
         self._used = False
         self._ready = False
+        self.battery_source = None
         self._neutral_owed = False
+        self.neutral_write = 'not_requested'
         self._cancelled = None
         self._sequence = 0
         self._last_write = float('-inf')
@@ -314,11 +338,9 @@ class SwitchTransport:
         written = self._device.write(report)
         if type(written) is not int or written < len(report):
             raise OSError('Incomplete Switch Bluetooth HID output report')
-        recording = rumble_diagnostics.active
-        if recording is not None:
+        if rumble_diagnostics.active is not None:
             route = 'switch_rotary' if self.rotary is not None else 'switch_haptics'
-            if recording.route == route and recording.target == self.target.to_document():
-                recording.sent(report[:10])
+            rumble_diagnostics.record_sent(route, self.target.to_document(), report[:10])
 
     def _command(self, command, data=b'', *, after_tick=None):
         # A new handle can already have queued input, especially when a game
@@ -338,6 +360,9 @@ class SwitchTransport:
         while self._clock() < deadline:
             self._check_cancelled()
             reply = self._device.read(64, 20)
+            # A read begun in time can return after the command expired.
+            if self._clock() >= deadline:
+                break
             if len(reply) < 15 or reply[0] != 0x21 or reply[14] != command:
                 continue
             expected_ack = 0x82 if command == 0x02 else 0x80
@@ -386,19 +411,38 @@ class SwitchTransport:
                 # Ask twice with neutral rumble and require successive device
                 # ticks, so replaying that same late ACK cannot arm a handle.
                 first = self._command(0x48, b'\x01', after_tick=info[1])
-                self._command(0x48, b'\x01', after_tick=first[1])
+                last = self._command(0x48, b'\x01', after_tick=first[1])
                 self._check_cancelled()
+                # One observation from the existing final activation ACK only.
+                self.battery_source = last[2]
                 self._ready = True
-            except Exception:
-                self.close()
+            except Exception as opening_error:
+                try:
+                    self.close()
+                except Exception as cleanup_error:
+                    # Keep the failed handshake as the session's first error.
+                    # The owner still holds this handle for cleanup retries.
+                    raise opening_error from cleanup_error
                 raise
 
     def reset_encoder(self):
         if self.rotary is not None:
             self.rotary.reset()
 
+    @property
+    def curve(self):
+        return self.rotary.curve if self.rotary is not None else self._linear_curve
+
+    def set_curve(self, value):
+        """Called by the transport writer between complete reports."""
+        if self.rotary is not None:
+            self.rotary.set_curve(value)
+        else:
+            self._linear_curve = validate_curve(value)
+
     def write_waveform(self, waveform):
-        payload = self.rotary.encode(waveform) if self.rotary is not None else encode_waveform(waveform)
+        payload = (self.rotary.encode(waveform) if self.rotary is not None
+                   else encode_waveform(waveform, self._linear_curve))
         with self._lock:
             if not self._ready:
                 raise RuntimeError('Switch Bluetooth output is not active')
@@ -417,17 +461,20 @@ class SwitchTransport:
         with self._lock:
             self._ready = False
             if self._neutral_owed:
+                self.neutral_write = 'unconfirmed'
                 self._send(0x10, NEUTRAL, cancellable=False)
                 self._neutral_owed = False
+                self.neutral_write = 'host_write_returned'
 
     def close(self):
         with self._lock:
             self._used = True
             self.neutral()
             if self._device is not None:
-                self._device.close()
+                if self._device.close() is False:
+                    raise OSError('Switch Bluetooth handle close unconfirmed')
                 self._device = None
 
 
-def make_transport(target, motor_mode='linear'):
-    return SwitchTransport(target, motor_mode=motor_mode)
+def make_transport(target, motor_mode='linear', *, curve=_DEFAULT_CURVE):
+    return SwitchTransport(target, motor_mode=motor_mode, curve=curve)
