@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RECEIPT = Path('reports/qa-134/helper-build.json')
+RECEIPT = Path('build/unified-helper-build.json')
 SOURCE = Path('native/ProcessCapture.cs')
 OUTPUT = Path('ProcessCapture.exe')
 

@@ -5,10 +5,11 @@ from tkinter import ttk
 from ui_help import help_icon
 from unified_routes import HID_MODES, ROUTES
 
-BG, CARD, FG, MUTED = '#F1F5FA', '#FFFFFF', '#152641', '#526785'
-BORDER, ACCENT, DISABLED = '#D8E3F0', '#205EE5', '#72839B'
-SOFT, TINT, GOOD, BAD = '#F5F8FC', '#E7EFFF', '#007961', '#B52944'
-FONT = '맑은 고딕'
+from localization import LANGUAGE
+from pad_theme import FONT, palette, themed
+
+
+LANGUAGE_LABEL = 'Language / 언어'
 
 
 def show(widget, **options):
@@ -17,65 +18,42 @@ def show(widget, **options):
         widget.configure(**options)
 
 
-def configure_theme(root):
-    style = ttk.Style(root)
-    style.theme_use('clam')
-    style.configure('.',font=(FONT,10),background=CARD,foreground=FG,
-                    selectbackground=ACCENT,selectforeground=CARD,focuscolor=ACCENT,
-                    bordercolor=BORDER,lightcolor=CARD,darkcolor=CARD)
-    style.configure('TFrame',background=CARD)
-    style.configure('TNotebook',background=BG,borderwidth=0)
-    style.configure('TNotebook.Tab',background=CARD,foreground=MUTED,padding=(12,4))
-    style.map('TNotebook.Tab',background=[('selected',TINT),('active',SOFT)],
-              foreground=[('selected',ACCENT),('active',FG)])
-    # Visible navigation lives in the fixed toolbar, even when a page scrolls.
-    style.layout('Pages.TNotebook.Tab', [])
-    style.configure('Pages.TNotebook.Tab',padding=0,borderwidth=0)
-    style.configure('Pages.TNotebook',tabmargins=0,borderwidth=0)
-    style.configure('Muted.TLabel',foreground=MUTED,font=(FONT,9))
-    style.configure('Hint.TLabel',foreground=ACCENT,background=TINT,font=('Segoe UI',-13,'bold'))
-    style.configure('Heading.TLabel',foreground=FG,font=(FONT,-17,'bold'))
-    style.configure('Sub.TLabel',foreground=FG,font=(FONT,-14,'bold'))
-    style.configure('TButton',padding=(9,5),background=SOFT,foreground=FG,
-                    bordercolor=BORDER,lightcolor=SOFT,darkcolor=SOFT,relief='flat')
-    for name,base,ink,hover,edge in (
-            ('TButton',SOFT,FG,TINT,BORDER),('Accent.TButton',ACCENT,CARD,'#124CD3',ACCENT),
-            ('Selected.TButton',TINT,ACCENT,'#D4E5FF',ACCENT),('Danger.TButton',BAD,CARD,'#99223A',BAD),
-            ('Link.TButton',CARD,ACCENT,TINT,CARD),('Nav.TButton',CARD,MUTED,SOFT,CARD),
-            ('Active.Nav.TButton',TINT,ACCENT,'#D7E7FF',TINT)):
-        style.configure(name,background=base,foreground=ink,bordercolor=edge,
-                        lightcolor=base,darkcolor=base)
-        style.map(name,background=[('disabled','#EFF3F8'),('pressed',hover),('active',hover)],
-                  bordercolor=[('disabled',BORDER),('focus',ACCENT)],
-                  foreground=[('disabled',DISABLED)],
-                  lightcolor=[('disabled','#EFF3F8')],darkcolor=[('disabled','#EFF3F8')])
-    for name in ('Nav.TButton','Active.Nav.TButton','Link.TButton'):
-        style.configure(name,font=(FONT,-14,'bold'),padding=(10,5))
-    for name in ('Run.Accent.TButton','Stop.TButton','Stop.Danger.TButton'):
-        style.configure(name,font=(FONT,-15,'bold'),padding=(15,9))
-    for name in ('TCombobox','TSpinbox','TEntry'):
-        style.configure(name,fieldbackground=SOFT,background=CARD,foreground=FG,arrowcolor=MUTED,
-                        insertcolor=FG,bordercolor=BORDER,padding=(6,3) if name!='TSpinbox' else (5,1))
-        style.map(name,fieldbackground=[('disabled','#F2F5F9'),('readonly',SOFT)],
-                  foreground=[('disabled',DISABLED),('readonly',FG)],bordercolor=[('focus',ACCENT)])
-    for name in ('TCheckbutton','TRadiobutton'):
-        style.configure(name,background=CARD,foreground=FG,indicatorbackground=CARD)
-        style.map(name,foreground=[('disabled',DISABLED)],background=[('active',CARD)])
-    style.configure('Horizontal.TScale',background=ACCENT,troughcolor='#DFE8F4',
-                    bordercolor=BORDER,lightcolor=ACCENT,darkcolor=ACCENT,sliderlength=17)
-    style.map('Horizontal.TScale',background=[('disabled','#B5C3D9'),('active','#154CC3')])
-    style.configure('Treeview',fieldbackground=CARD,foreground=FG,rowheight=24)
-    style.map('Treeview',background=[('selected',TINT)],foreground=[('selected',ACCENT)])
-    root.option_add('*TCombobox*Listbox.background',CARD)
-    root.option_add('*TCombobox*Listbox.foreground',FG)
-    root.option_add('*TCombobox*Listbox.selectBackground',ACCENT)
-    root.option_add('*TCombobox*Listbox.selectForeground',CARD)
+class Switch(tk.Canvas):
+    """Static native Tk switch: no animation, web engine or polling."""
+    def __init__(self,parent,variable,command):
+        super().__init__(parent,width=44,height=26,highlightthickness=1,takefocus=1,cursor='hand2')
+        themed(self,bg='card',highlightbackground='card',highlightcolor='accent')
+        self.variable=variable; self.command=command; self.enabled=True
+        self.bind('<Button-1>',lambda e:self.invoke())
+        self.bind('<space>',lambda e:self.invoke())
+        self.bind('<Return>',lambda e:self.invoke())
+        variable.trace_add('write',lambda *args:self.draw())
+        self.draw()
+    def invoke(self):
+        if self.enabled:
+            self.variable.set(not self.variable.get()); self.command()
+        return 'break'
+    def set_enabled(self,enabled):
+        if self.enabled==enabled: return
+        self.enabled=enabled; self.configure(takefocus=int(enabled),cursor='hand2' if enabled else 'arrow'); self.draw()
+    def draw(self):
+        self.delete('all')
+        p=palette(self)
+        on=self.variable.get()
+        color=(p.primary if on else p.switch_off) if self.enabled else p.border
+        self.create_oval(2,3,22,23,fill=color,outline=color)
+        self.create_oval(22,3,42,23,fill=color,outline=color)
+        self.create_rectangle(12,3,32,23,fill=color,outline=color)
+        x=25 if on else 5
+        knob=p.on_primary if self.enabled else p.disabled
+        self.create_oval(x,6,x+14,20,fill=knob,outline=knob)
 
 
 class CurvePlot(tk.Canvas):
     """Only coordinates change during a curve drag; no new widgets or timers."""
     def __init__(self, parent):
-        super().__init__(parent,bg=SOFT,highlightthickness=0,width=260,height=188)
+        super().__init__(parent,highlightthickness=0,width=260,height=188)
+        themed(self,bg='soft')
         self.exponent = None
         self.bind('<Configure>',self.draw)
 
@@ -88,18 +66,61 @@ class CurvePlot(tk.Canvas):
         self.delete('all')
         w,h = self.winfo_width(),self.winfo_height()
         if w<80 or h<80 or self.exponent is None:return
+        p = palette(self)
         c = self.exponent
         x0,x1,y0,y1 = 18,w-18,h-39,36
-        self.create_text(x0,17,text='강도 곡선',font=(FONT,-13,'bold'),anchor='w',fill=FG)
-        self.create_text(x1,17,text=f'{c:.2f}',font=('Segoe UI',-14,'bold'),anchor='e',fill=ACCENT)
+        self.create_text(x0,17,text='강도 곡선',font=(FONT,-13,'bold'),anchor='w',fill=p.fg)
+        self.create_text(x1,17,text=f'{c:.2f}',font=('Segoe UI',-14,'bold'),anchor='e',fill=p.accent)
         for i in range(5):
             y=y0+(y1-y0)*i/4
-            self.create_line(x0,y,x1,y,fill=BORDER)
-        self.create_line(x0,y0,x1,y1,fill='#A7B5C9',dash=(4,4))
-        self.create_line(*[(x0+(x1-x0)*i/80,y0+(y1-y0)*(i/80)**c) for i in range(81)],fill=ACCENT,width=3)
+            self.create_line(x0,y,x1,y,fill=p.border)
+        self.create_line(x0,y0,x1,y1,fill=p.disabled,dash=(4,4))
+        self.create_line(*[(x0+(x1-x0)*i/80,y0+(y1-y0)*(i/80)**c) for i in range(81)],fill=p.accent,width=3)
         x,y=(x0+x1)/2,y0+(y1-y0)*.5**c
-        self.create_oval(x-5,y-5,x+5,y+5,fill=ACCENT,outline=CARD,width=2)
-        self.create_text(w/2,h-18,text=f'입력 50%   →   {100*.5**c:.1f}%',font=(FONT,-13),fill=MUTED)
+        self.create_oval(x-5,y-5,x+5,y+5,fill=p.accent,outline=p.card,width=2)
+        self.create_text(w/2,h-18,text=f'입력 50%   →   {100*.5**c:.1f}%',font=(FONT,-13),fill=p.muted)
+
+
+def _guard_start_button(app):
+    """Keep a press tied to the action the user saw, including across Stop."""
+    button = app.start_button
+    pressed = None
+    held = set()
+
+    def context():
+        state = app.coordinator.snapshot()
+        scan = app.bridge_panel.scan_epoch if state.selected == 'ds5bridgelight' else None
+        return (app.intent_generation, state.generation, state.selected, state.active,
+                state.phase, app._close_requested, scan)
+
+    def press(_event):
+        nonlocal pressed
+        pressed = None if button.instate(['disabled']) else (context(), app._bridge_prompt)
+
+    def release(_event):
+        nonlocal pressed
+        previous, pressed = pressed, None
+        # ttk can re-arm its pressed flag on B1-Enter after a stop/rescan.
+        if (previous is None or previous[0] != context()
+                or previous[1] is not app._bridge_prompt):
+            button.state(['!pressed'])
+            return 'break'
+
+    def key(event):
+        nonlocal pressed
+        if event.keysym not in held:
+            held.add(event.keysym)
+            pressed = None
+            button.invoke()
+        return 'break'
+
+    button.bind('<ButtonPress-1>', press)
+    button.bind('<ButtonRelease-1>', release)
+    button.bind('<Double-ButtonPress-1>', lambda _: 'break')
+    for name in ('Return', 'space'):
+        button.bind(f'<KeyPress-{name}>', key)
+        # Keyboard focus may have moved elsewhere in the window during Stop.
+        app.root.bind(f'<KeyRelease-{name}>', lambda e: held.discard(e.keysym), add='+')
 
 
 class Dashboard:
@@ -109,15 +130,16 @@ class Dashboard:
         self.app = a = app
         root = a.root
         self.page_key = self.route_key = self.size_key = self.xbox_key = None
-        side = self.side = tk.Frame(root,width=209,bg=CARD,highlightbackground=BORDER,highlightthickness=1)
+        side = self.side = themed(tk.Frame(root,width=209,highlightthickness=1),
+                                 bg='card',highlightbackground='border')
         side.pack(side='left',fill='y',before=a.viewport.frame)
         side.pack_propagate(False)
-        brand = self.brand = tk.Frame(side,bg=CARD)
+        brand = self.brand = themed(tk.Frame(side),bg='card')
         brand.pack(fill='x',padx=14,pady=(16,13))
-        mark = tk.Canvas(brand,width=32,height=32,bg=ACCENT,bd=0,highlightthickness=0)
+        mark = themed(tk.Canvas(brand,width=32,height=32,bd=0,highlightthickness=0),bg='primary')
         mark.pack(side='left')
-        mark.create_line(4,16,9,16,13,7,18,25,22,12,24,16,28,16,fill=CARD,width=2)
-        tk.Label(brand,text='Pad5Light',bg=CARD,fg=FG,font=('Segoe UI',-22,'bold')).pack(side='left',padx=8)
+        mark.create_line(4,16,9,16,13,7,18,25,22,12,24,16,28,16,fill='white',width=2)
+        themed(tk.Label(brand,text='Pad5Light',font=('Segoe UI',-22,'bold')),bg='card',fg='fg').pack(side='left',padx=8)
         power = self.power = ttk.Frame(side)
         power.pack(fill='x',padx=10)
         a.pad_battery = BatteryDisplay(a,power)
@@ -127,20 +149,32 @@ class Dashboard:
         ttk.Separator(tools).pack(fill='x',pady=6)
         ttk.Button(tools,text='연결 설정',command=a.open_connection,style='Nav.TButton').pack(fill='x')
         ttk.Button(tools,text='출력 선택 도움말',command=a.show_output_guide,style='Nav.TButton').pack(fill='x')
-        language=ttk.Combobox(tools,values=a.language_choice.cget('values'),width=9,state='readonly')
-        language.set(a.language_choice.get())
-        def change_language(event):
-            a.language_choice.set(language.get())
-            a.change_language()
-        language.bind('<<ComboboxSelected>>',change_language)
-        language.pack(side='left',padx=4,pady=6)
-        ttk.Label(tools,text='1.4.5',style='Muted.TLabel').pack(side='right',padx=4)
-        self.small_tools=ttk.Menubutton(side,text='연결 · 도움말  ▾')
-        menu=tk.Menu(self.small_tools,tearoff=0)
+        theme_label = '다크 모드' if LANGUAGE=='ko' else 'Dark mode'
+        appearance = ttk.Frame(tools)
+        appearance.pack(fill='x',padx=7,pady=(4,1))
+        self.theme_switch = Switch(appearance,a.dark_mode,a.change_theme)
+        self.theme_switch.pack(side='right')
+        label = ttk.Label(appearance,text=theme_label,font=(FONT,-14,'bold'),cursor='hand2')
+        label.pack(side='left',fill='x',expand=True)
+        label.bind('<Button-1>',lambda _:self.theme_switch.invoke())
+        # A Korean screen must still expose an English entry point and vice versa.
+        ttk.Style(root).configure('Language.TMenubutton', font=(FONT,-13,'bold'), padding=(3,4))
+        self.language_button=ttk.Menubutton(tools,text=LANGUAGE_LABEL,style='Language.TMenubutton')
+        self.language_menu=tk.Menu(self.language_button,tearoff=0)
+        self.language_button.configure(menu=self.language_menu)
+        self.language_button.pack(side='left',padx=2,pady=4)
+        ttk.Label(tools,text='1.4.6',style='Muted.TLabel',font=(FONT,-12)).pack(side='right',padx=2)
+        help_label='연결 · 도움말' if LANGUAGE=='ko' else 'Help'
+        self.small_tools=ttk.Menubutton(side,text=help_label+'   '+LANGUAGE_LABEL,style='Language.TMenubutton')
+        self.menu=menu=tk.Menu(self.small_tools,tearoff=0)
+        menu.add_checkbutton(label=theme_label,variable=a.dark_mode,command=a.change_theme)
+        menu.add_separator()
         menu.add_command(label='연결 설정',command=a.open_connection)
         menu.add_command(label='출력 선택 도움말',command=a.show_output_guide)
-        for name in language.cget('values'):
-            menu.add_command(label=name,command=lambda v=name:(language.set(v),change_language(None)))
+        menu.add_separator()
+        for target in (self.language_menu,menu):
+            for name in a.language_choice.cget('values'):
+                target.add_radiobutton(label=name,value=name,variable=a.language_name,command=a.change_language)
         self.small_tools.configure(menu=menu)
         self.routes = routes = ttk.Frame(side)
         routes.pack(fill='x',padx=9,pady=(12,0))
@@ -152,10 +186,9 @@ class Dashboard:
         for mode,route in ROUTES.items():
             name,hint = route.label.split(' · ',1)
             btn = tk.Button(routes,text=name+'\n'+hint.replace(' 모터 (Bluetooth)',' · Bluetooth'),
-                            fg=FG,bg=CARD,activebackground=TINT,activeforeground=ACCENT,
                             justify='left',anchor='w',borderwidth=0,padx=10,pady=8,relief='flat',
                             font=(FONT,-14,'bold'),cursor='hand2',highlightthickness=1,
-                            highlightbackground=CARD,highlightcolor=ACCENT,command=partial(self.choose,mode))
+                            command=partial(self.choose,mode))
             btn.pack(fill='x',pady=2)
             btn.bind('<Return>',lambda _,b=btn:b.invoke())
             self.buttons[mode]=btn
@@ -176,8 +209,10 @@ class Dashboard:
         a.actual_label.grid(row=0,column=1,sticky='ew')
         self.actions=actions=ttk.Frame(bar)
         actions.grid(row=0,column=1,sticky='e',padx=(6,0))
-        a.stop_button=ttk.Button(actions,text='전체 정지',command=a.stop,style='Stop.TButton')
-        a.start_button=ttk.Button(actions,text='시작',command=a._start_or_cancel,style='Run.Accent.TButton')
+        # Keep the two hit areas stable across confirmation, switch and retry.
+        a.stop_button=ttk.Button(actions,text='전체 정지',command=a.stop,style='Stop.TButton',width=10)
+        a.start_button=ttk.Button(actions,text='시작',command=a._start_or_cancel,style='Run.Accent.TButton',width=16)
+        _guard_start_button(a)
         a.stop_button.pack(side='left',padx=(0,7))
         a.start_button.pack(side='right')
         a.transport_message=tk.StringVar(master=root)
@@ -199,12 +234,15 @@ class Dashboard:
         self.manage=ttk.Button(self.xbox,text='Xbox 360 호환  ▾',command=a.xbox.open,style='Nav.TButton')
         self.manage.pack(side='left')
         help_icon(self.xbox,'선택한 Studio 패드를 가상 Xbox 360 패드로 연결합니다. 오디오햅틱은 따로 시작하세요. 다른 변환 프로그램과 함께 쓰면 입력이 중복될 수 있습니다. 왼쪽 이름을 누르면 드라이버 관리와 문제 해결이 열립니다.')
-        self.toggle=tk.Canvas(self.xbox,width=112,height=30,bg=CARD,highlightthickness=1,
-                              highlightbackground=CARD,highlightcolor=ACCENT,takefocus=1,cursor='hand2')
+        self.toggle=themed(tk.Canvas(self.xbox,width=112,height=30,highlightthickness=1,
+                                     takefocus=1,cursor='hand2'),
+                           bg='card',highlightbackground='card',highlightcolor='accent')
         self.toggle.pack(side='left',padx=(3,0))
         for event in ('<Button-1>','<space>','<Return>'):
             self.toggle.bind(event,self.toggle_xbox)
-        ttk.Separator(bar).grid(row=4,column=0,columnspan=2,sticky='ew')
+        a.bridge_notice = ttk.Label(bar, style='Hint.TLabel', justify='left', width=1,
+                                    wraplength=550, padding=(6, 3))
+        ttk.Separator(bar).grid(row=5,column=0,columnspan=2,sticky='ew')
         a.xbox.button.pack_forget()
         a.tabs.configure(style='Pages.TNotebook')
         a.viewport.pages=a.tabs
@@ -268,11 +306,15 @@ class Dashboard:
                 self.brand.pack(fill='x',padx=14,pady=(16,13))
                 self.power.pack(fill='x',padx=10)
                 self.tools.pack(side='bottom',fill='x',padx=9,pady=(0,8))
-        if h<647 or compact:
+        # The theme switch shares the fixed footer with language and help.
+        # Allow for larger system fonts before fitting the six route buttons.
+        room = h - self.tools.winfo_reqheight() - self.power.winfo_reqheight()
+        if h<647 or compact or room<416:
             self.routes.pack_forget()
         else:
             if not self.routes.winfo_manager():self.routes.pack(fill='x',padx=9,pady=(12,0))
-            for btn in self.buttons.values():btn.configure(pady=4 if h<720 else 8)
+            padding = min(8, (room-416)//(2*len(self.buttons)))
+            for btn in self.buttons.values():btn.configure(pady=padding)
         if compact:
             self.actions.grid(row=1,column=0,columnspan=2,sticky='e',pady=3)
             self.group.pack_configure(side='top',anchor='w')
@@ -293,6 +335,7 @@ class Dashboard:
             show(scale,length=length)
         a.actual_label.configure(wraplength=max(110,room-(217 if compact else 590)),width=1)
         a.transport_status.configure(wraplength=max(100,room),width=1)
+        a.bridge_notice.configure(wraplength=max(100, room-16))
         a.transport_status.grid(row=2 if compact else 1)
         self.navigation.grid(row=3 if compact else 2)
         if not compact:self.tools.pack_configure(pady=(0,3))
@@ -329,15 +372,23 @@ class Dashboard:
             self.xbox.pack(side='top' if state[-1] else 'right',anchor='e')
         else:self.xbox.pack_forget()
         self.manage.configure(state='normal' if allowed else 'disabled')
+        self.toggle.configure(takefocus=int(enabled),cursor='hand2' if enabled else 'arrow')
+        self.draw_xbox()
+
+    def draw_xbox(self):
+        if self.xbox_key is None:return
+        _,enabled,running,mode_label,_,_ = self.xbox_key
+        x=self.app.xbox
         c=self.toggle
-        c.configure(takefocus=int(enabled),cursor='hand2' if enabled else 'arrow')
+        colours=palette(c)
         c.delete('all')
-        color=BAD if x.worker.cleanup_error else ACCENT if running else '#8EA1BD' if enabled else BORDER
-        label='준비 중' if x.start_requested and not x.worker.alive else x.worker.mode_label
-        c.create_text(62,15,text=label,anchor='e',font=(FONT,-12,'bold'),fill=BAD if x.worker.cleanup_error else ACCENT if running else MUTED)
+        color=colours.bad if x.worker.cleanup_error else colours.primary if running else colours.switch_off if enabled else colours.border
+        label='준비 중' if x.start_requested and not x.worker.alive else mode_label
+        ink=colours.bad if x.worker.cleanup_error else colours.accent if running else colours.muted
+        c.create_text(62,15,text=label,anchor='e',font=(FONT,-12,'bold'),fill=ink)
         c.create_line(79,15,99,15,width=21,fill=color,capstyle='round')
         p=99 if running else 79
-        c.create_oval(p-7,8,p+7,22,fill=CARD,outline=CARD)
+        c.create_oval(p-7,8,p+7,22,fill=colours.on_primary,outline=colours.on_primary)
 
     def diagnostics(self):
         a=self.app
@@ -397,12 +448,14 @@ class Dashboard:
         if phase==self.route_key:return
         self.route_key=phase
         critical=state.phase in ('cleanup_failed','error') or bool(a.resources.error)
-        a.actual_label.configure(foreground=BAD if critical else GOOD if state.active else MUTED)
-        a.transport_status.configure(foreground=BAD if critical else MUTED)
+        themed(a.actual_label,foreground='bad' if critical else 'good' if state.active else 'muted')
+        themed(a.transport_status,foreground='bad' if critical else 'muted')
         a.stop_button.configure(style='Stop.Danger.TButton' if state.active or a.xbox.worker.alive or
                                 state.cleanup_pending or a.resources.error else 'Stop.TButton')
         for mode,b in self.buttons.items():
             pick=mode==state.selected
-            b.configure(bg=TINT if pick else CARD,fg=ACCENT if pick else GOOD if state.active==mode else FG,
-                        state='disabled' if locked else 'normal',highlightbackground=TINT if pick else CARD)
+            b.configure(state='disabled' if locked else 'normal')
+            themed(b,bg='tint' if pick else 'card',fg='accent' if pick else 'good' if state.active==mode else 'fg',
+                   activebackground='tint',activeforeground='accent',disabledforeground='disabled',
+                   highlightbackground='tint' if pick else 'card',highlightcolor='accent')
         self.nav_buttons['remap'].configure(state='disabled' if blocked else 'normal')

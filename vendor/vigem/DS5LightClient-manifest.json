@@ -5,9 +5,9 @@
   "compiler_archive_sha256": "d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158",
   "scope": "DS5Light Xbox-only client, not a general DS4 replacement",
   "abi": 2,
-  "dll_sha256": "79517f87398e01548dc2465490a3cc815f86e06015280c225ff7787920371b24",
+  "dll_sha256": "6a7f793de0486543e630aea686cd523c9b66c680ba8d50c0a643ecdf4984804f",
   "source_sha256": {
-    "native/vigem-client/BUILD.txt": "7447fe7e278e1a52a274f347a1ec70459299da1b9ea2a7f76fa11b24d54b4869",
+    "native/vigem-client/BUILD.txt": "a99ed046954643b70aa265fcc1d5570fbb45a05554f0d13127735c01547abf4d",
     "native/vigem-client/LICENSE": "c52f884278c7063db42993b09ac6835fa00012bb93a41c30defaf075b66dbdb5",
     "native/vigem-client/src/CheckedIo.h": "df1c70ff6c3500a023416eb6f54dc907b9c649fbf2e739a84bd5b401bf9665d1",
     "native/vigem-client/src/Internal.h": "c398db4241e01652c6549e0e0a074194f450950aadb3ea63703bdfdadcbaf5c6",

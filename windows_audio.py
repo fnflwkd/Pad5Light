@@ -57,6 +57,21 @@ def _query(pointer,iid):
     return result
 
 
+def _default_render_id(enumerator,ole):
+    """Use eRender/eMultimedia, the role used by PortAudio's WASAPI host."""
+    endpoint=C.c_void_p(); identifier=C.c_void_p()
+    try:
+        _call(enumerator,4,(C.c_int,C.c_int,C.POINTER(C.c_void_p)),0,1,C.byref(endpoint))
+        _call(endpoint,5,(C.POINTER(C.c_void_p),),C.byref(identifier))
+        return C.wstring_at(identifier) if identifier.value else None
+    except OSError:
+        # A PC without a default can still have explicitly selected endpoints.
+        return None
+    finally:
+        if identifier.value:ole.CoTaskMemFree(identifier)
+        _release(endpoint)
+
+
 def _endpoint_name(endpoint,ole):
     store=C.c_void_p(); value=PROPVARIANT()
     try:
@@ -85,6 +100,7 @@ def _endpoint_format(endpoint,ole):
     try:
         _call(endpoint,3,(C.POINTER(GUID),W.DWORD,C.c_void_p,C.POINTER(C.c_void_p)),C.byref(AUDIO_CLIENT_IID),23,None,C.byref(client))
         _call(client,8,(C.POINTER(C.c_void_p),),C.byref(fmt))
+        if not fmt.value:return {}
         import struct
         tag,channels,rate,_,_,_,extra=struct.unpack('<HHIIHHH',C.string_at(fmt,18))
         mask=struct.unpack('<I',C.string_at(fmt.value+20,4))[0] if tag==65534 and extra>=22 else (3 if channels==2 else None)
@@ -103,7 +119,8 @@ def _merge_session(result,pid,peak,channels):
                  'channels':max(previous.get('channels') or 0,channels or 0) or None}
 
 
-def _read_sessions(endpoint,channel_pid=None):
+def _read_sessions(endpoint,channel_pid=None,*,target_sessions=None):
+    """Optionally keep individual sessions for one PID without reading meters."""
     manager=C.c_void_p(); enumerator=C.c_void_p(); result={}
     complete=True
     try:
@@ -111,28 +128,43 @@ def _read_sessions(endpoint,channel_pid=None):
               C.byref(MANAGER_IID),23,None,C.byref(manager))
         _call(manager,5,(C.POINTER(C.c_void_p),),C.byref(enumerator))
         count=C.c_int(); _call(enumerator,3,(C.POINTER(C.c_int),),C.byref(count))
+        if count.value<0:return result,False
         for index in range(count.value):
             control=C.c_void_p(); control2=C.c_void_p(); meter=C.c_void_p(); volume=C.c_void_p()
             try:
                 _call(enumerator,4,(C.c_int,C.POINTER(C.c_void_p)),index,C.byref(control))
                 state=C.c_int(); _call(control,3,(C.POINTER(C.c_int),),C.byref(state))
-                if state.value!=1: continue
+                if state.value!=1:
+                    if state.value not in (0,2):complete=False
+                    continue
                 control2=_query(control,SESSION_IID)
-                pid=W.DWORD(); _call(control2,14,(C.POINTER(W.DWORD),),C.byref(pid))
+                pid=W.DWORD(); status=_call(control2,14,(C.POINTER(W.DWORD),),C.byref(pid))
                 if not pid.value: continue
+                if target_sessions is not None:
+                    if pid.value!=channel_pid:continue
+                    # AUDCLNT_S_NO_SINGLE_PROCESS supplies only the creator PID.
+                    # IsSystemSoundsSession returns S_FALSE for a normal session.
+                    if status!=0 or _call(control2,15,())!=1:
+                        complete=False
+                        continue
+                channels=None
+                if channel_pid==pid.value:
+                    try:
+                        volume=_query(control,CHANNEL_VOLUME_IID)
+                        number=W.UINT();_call(volume,3,(C.POINTER(W.UINT),),C.byref(number))
+                        if number.value in (1,2,6,8):channels=number.value
+                    except OSError:pass
+                if target_sessions is not None:
+                    # Keep unknown counts too. One known and one unknown are
+                    # two sessions and cannot justify a single stream format.
+                    target_sessions.append(channels)
+                    continue
                 peak=None
                 try:
                     meter=_query(control,METER_IID)
                     value=C.c_float(); _call(meter,3,(C.POINTER(C.c_float),),C.byref(value))
                     peak=max(0.,min(1.,value.value))
                 except OSError: pass
-                channels=None
-                if channel_pid==pid.value:
-                    try:
-                        volume=_query(control,CHANNEL_VOLUME_IID)
-                        count=W.UINT();_call(volume,3,(C.POINTER(W.UINT),),C.byref(count))
-                        if count.value in (1,2,6,8):channels=count.value
-                    except OSError:pass
                 _merge_session(result,pid.value,peak,channels)
             except OSError:
                 # A session can disappear while being enumerated.
@@ -146,6 +178,15 @@ def _read_sessions(endpoint,channel_pid=None):
 
 
 def snapshot(include_sessions=True,channel_pid=None):
+    return _snapshot(include_sessions,channel_pid,detect=False)
+
+
+def detection_snapshot(pid=None):
+    """Read mix formats, default ID and only the requested PID's session counts."""
+    return _snapshot(pid is not None,pid,detect=True)
+
+
+def _snapshot(include_sessions,channel_pid,*,detect):
     result={'endpoints':[],'sessions':{},'complete':False}
     if os.name!='nt': return result
     ole=C.WinDLL('ole32')
@@ -153,6 +194,8 @@ def snapshot(include_sessions=True,channel_pid=None):
     ole.CoCreateInstance.argtypes=[C.POINTER(GUID),C.c_void_p,W.DWORD,C.POINTER(GUID),C.POINTER(C.c_void_p)]
     ole.CoCreateInstance.restype=C.c_long
     ole.CoTaskMemFree.argtypes=[C.c_void_p]
+    ole.CoTaskMemFree.restype=None
+    ole.CoUninitialize.restype=None
     ole.PropVariantClear.argtypes=[C.POINTER(PROPVARIANT)]
     initialized=ole.CoInitializeEx(None,0)
     if initialized<0 and initialized&0xffffffff!=0x80010106: return result
@@ -160,6 +203,7 @@ def snapshot(include_sessions=True,channel_pid=None):
     try:
         hr=ole.CoCreateInstance(C.byref(ENUMERATOR_CLASS),None,1,C.byref(ENUMERATOR_IID),C.byref(enumerator))
         if hr<0: return result
+        if detect:result['default_id']=_default_render_id(enumerator,ole)
         _call(enumerator,3,(C.c_int,W.DWORD,C.POINTER(C.c_void_p)),0,1,C.byref(collection))
         count=W.UINT(); _call(collection,3,(C.POINTER(W.UINT),),C.byref(count))
         complete=True
@@ -168,11 +212,17 @@ def snapshot(include_sessions=True,channel_pid=None):
             try:
                 _call(collection,4,(W.UINT,C.POINTER(C.c_void_p)),index,C.byref(endpoint))
                 _call(endpoint,5,(C.POINTER(C.c_void_p),),C.byref(identifier))
+                if not identifier.value:raise OSError('Missing endpoint ID')
                 name=_endpoint_name(endpoint,ole)
-                entry={'id':C.wstring_at(identifier),'name':name,'container_id':_endpoint_container(endpoint,ole)}
-                if not include_sessions:entry.update(_endpoint_format(endpoint,ole))
+                entry={'id':C.wstring_at(identifier),'name':name}
+                if not detect:entry['container_id']=_endpoint_container(endpoint,ole)
+                if detect or not include_sessions:entry.update(_endpoint_format(endpoint,ole))
                 result['endpoints'].append(entry)
-                if include_sessions:
+                if detect and include_sessions:
+                    entry['target_sessions']=[]
+                    _,ok=_read_sessions(endpoint,channel_pid,target_sessions=entry['target_sessions'])
+                    complete=complete and ok
+                elif include_sessions:
                     sessions,sessions_complete=_read_sessions(endpoint,channel_pid)
                     complete=complete and sessions_complete
                     for pid,session in sessions.items():

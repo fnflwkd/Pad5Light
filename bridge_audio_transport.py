@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 import threading
 
 import pyaudiowpatch as pa
+from bridge_sessions import check_audio_sessions
 
 from windows_audio import attach_endpoint_ids, snapshot as endpoint_snapshot
 
@@ -30,6 +31,28 @@ class BridgeRenderChanged(OSError):
 
 class BridgeRenderCancelled(RuntimeError):
     pass
+
+
+def require_bridge_format(client, index):
+    supported = False
+    if type(index) is int and index >= 0:
+        try:
+            supported = client.is_format_supported(RATE, output_device=index,
+                                                   output_channels=CHANNELS, output_format=pa.paInt16)
+        except (ValueError, OSError):
+            pass  # PortAudio may raise instead of returning False.
+    if supported is not True:
+        raise BridgeRenderChanged('Bridge 4채널 48 kHz PCM16 출력 형식을 확인하세요.')
+
+
+def verify_default_loopback(client, row):
+    # PyAudioWPatch finds a default analogue using substring matching.
+    try:
+        name = client.get_default_wasapi_device(d_out=True)['name']
+    except (LookupError, OSError, ValueError) as exc:
+        raise ValueError('Windows 기본 재생 장치가 없습니다. 입력을 직접 선택하세요.') from exc
+    if not name or name != row['name'].removesuffix(' [Loopback]'):
+        raise ValueError('Windows 기본 재생 장치 이름이 모호합니다. 입력을 직접 선택하세요.')
 
 
 def validate_render_selection(value):
@@ -132,7 +155,7 @@ class BridgeAudioTransport:
     """
     def __init__(self, expected_device, *, source_endpoint_id=None,
                  cancellation=None, client_factory=None, endpoint_reader=None,
-                 endpoint_snapshot=None):
+                 endpoint_snapshot=None, session_check=None):
         self.expected_device = validate_render_selection(expected_device)
         if source_endpoint_id is not None and (type(source_endpoint_id) is not str or not source_endpoint_id):
             raise ValueError('Source endpoint identity must be nonempty text')
@@ -144,11 +167,13 @@ class BridgeAudioTransport:
             raise ValueError('Specify one endpoint snapshot provider')
         self._endpoint_reader = endpoint_reader or endpoint_snapshot or globals()['endpoint_snapshot']
         self._client_factory = client_factory or pa.PyAudio
+        self._session_check = session_check or check_audio_sessions
         self._external_cancel = cancellation
         self._cancelled = threading.Event()
         self._operation = threading.RLock()
         self._state_lock = threading.Lock()
         self._client = self._stream = None
+        self._loopback_source = None
         self._opened = False
         self._state = BridgeRenderStatus()
 
@@ -168,19 +193,37 @@ class BridgeAudioTransport:
         self._cancelled.set()
         self._set(phase='stopping' if self.snapshot().cleanup_pending else 'stopped')
 
+    def watch_loopback(self, source):
+        """Bind the opened input before the session starts its monitor."""
+        if self._opened or self._client is not None:
+            raise RuntimeError('Cannot replace the input of a live Bridge session')
+        if not source.get('endpoint_id') or source['endpoint_id'] == self.expected_device['endpoint_id']:
+            raise ValueError('Bridge를 다시 캡처할 수 없습니다. 다른 재생 장치를 입력으로 선택하세요.')
+        self._loopback_source = dict(id=source['endpoint_id'])
+        for key in ('container_id', 'mix_channels', 'mix_rate', 'channel_mask'):
+            if source.get(key) is not None:
+                self._loopback_source[key] = source[key]
+
     def check_binding(self):
         """Read-only check of the exact active Core Audio endpoint and format."""
         # This query owns no stream/client handles. The binding monitor may run
         # it concurrently; holding the stream lock here would stall PCM writes.
         self._check_cancelled()
         expected = self.expected_device
-        matches = [row for row in _read_endpoints(self._endpoint_reader)
-                   if row.get('id') == expected['endpoint_id']]
+        endpoints = _read_endpoints(self._endpoint_reader)
+        source = self._loopback_source
+        if source is not None:
+            inputs = [row for row in endpoints if row.get('id') == source['id']]
+            if len(inputs) != 1 or any(inputs[0].get(k) != v for k, v in source.items()):
+                raise BridgeRenderChanged('루프백 입력 장치가 없거나 연결·형식이 변경됐습니다.')
+        matches = [row for row in endpoints if row.get('id') == expected['endpoint_id']]
         if len(matches) != 1:
             raise BridgeRenderChanged('선택한 Bridge 출력 endpoint가 없거나 중복됩니다. 다시 선택하세요.')
         actual = dict(matches[0], endpoint_id=matches[0]['id'])
         if any(actual.get(key) != expected[key] for key in _IDENTITY_FIELDS):
             raise BridgeRenderChanged('선택한 Bridge 출력 장치·연결·형식이 변경됐습니다. 다시 확인하세요.')
+        if self._stream is not None:
+            self._session_check(expected['endpoint_id'], rendering=True)
         self._check_cancelled()
         return deepcopy(expected)
 
@@ -210,9 +253,9 @@ class BridgeAudioTransport:
                 if type(index) is not int or index < 0:
                     raise BridgeRenderChanged('Bridge WASAPI 출력 index가 유효하지 않습니다.')
                 self._check_cancelled()
-                if self._client.is_format_supported(RATE, output_device=index,
-                                                    output_channels=CHANNELS, output_format=pa.paInt16) is not True:
-                    raise BridgeRenderChanged('Bridge 4채널 48kHz PCM16 출력을 지원하지 않습니다.')
+                require_bridge_format(self._client, index)
+                self._check_cancelled()
+                self._session_check(self.expected_device['endpoint_id'], rendering=False)
                 self._check_cancelled()
                 self._stream = self._client.open(format=pa.paInt16, channels=CHANNELS, rate=RATE,
                                                  frames_per_buffer=FRAMES_PER_BUFFER,

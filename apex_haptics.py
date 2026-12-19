@@ -6,8 +6,8 @@
 """APEX 6 Pro dedicated-receiver grip output. One handle per session.
 
 GPA6 wire-format reference: Mikalai Kaliaha, openflydigi, commit
-5e2ace80c1131255dac237854b6f60eee7196000. See docs/apex6-pro-research.md
-for individual file licenses, hardware evidence and restoration limits.
+5e2ace80c1131255dac237854b6f60eee7196000. See SOURCES.md
+for individual file licenses and controller references.
 """
 import math
 import re

@@ -1,36 +1,55 @@
-"""Compose read-only Bridge identity/status and Studio-style WASAPI output.
+"""Compose Bridge binding checks and Studio-style WASAPI output.
 
-One session owns both resources. Periodic read-only checks run on its joined
-monitor; capture/DSP/render use the PCM worker. No firmware setting is written.
+Standalone owns the control handle. Companion mode uses only Windows device
+properties and audio checks. Periodic checks run on the joined monitor,
+capture/DSP/render on the PCM worker. No firmware setting is written.
 Host close is not a firmware flush, physical zero ACK, or DSP-neutrality proof.
 """
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 import math
 import threading
 import time
 
-from bridge_control import BridgeControlObserver
+from bridge_control import BridgeControlObserver, BridgeInspection, interface_paths, hid_container
+from bridge_discovery import BridgeAudioInspection
 from bridge_capture_engine import BridgeCaptureEngine
 
 
 class BridgeDeviceTransport:
-    def __init__(self, expected_device, *, manual_raw_confirmed=False,
+    def __init__(self, expected_device, *, manual_raw_confirmed=False, inspection=None,
+                 companion=False, companion_confirmed=False, paths=interface_paths, container=hid_container,
                  source_endpoint_id=None, renderer_factory=None,
                  observer_factory=BridgeControlObserver, clock=time.perf_counter,
                  observation_timeout=.25, monitor_interval=.1,
                  thread_factory=threading.Thread, monitor_join_timeout=4.):
         from bridge_audio_transport import BridgeAudioTransport, validate_render_selection
-        if manual_raw_confirmed is not True:
-            raise ValueError('Bridge DSP OFF·100% 및 다른 출력 중지를 이번 시작 전에 확인하세요')
+        if type(companion) is not bool or type(companion_confirmed) is not bool:
+            raise ValueError('Bridge companion mode and confirmation must be booleans')
         validate_render_selection(expected_device)
+        if companion:
+            if (not companion_confirmed or manual_raw_confirmed is not False
+                    or type(inspection) is not BridgeAudioInspection or 'bridge_id' in expected_device
+                    or inspection.endpoint_id != expected_device['endpoint_id']
+                    or inspection.container_id != expected_device['container_id']
+                    or type(inspection.path) is not str or not inspection.host_mode):
+                raise ValueError('Bridge 병용 출력 장치와 Companion 설정을 확인한 뒤 시작하세요.')
+        elif (companion_confirmed or type(manual_raw_confirmed) is not bool
+              or inspection is not None and type(inspection) is not BridgeInspection
+              or not manual_raw_confirmed and not (inspection and inspection.boot_raw is True)):
+            raise ValueError('Bridge 출력 설정에서 Reactive OFF와 다른 진동 중지를 이번 시작 전에 확인하세요.')
+        self._companion = companion
+        self._paths, self._container = paths, container
+        self._inspection = inspection
+        self._manual = manual_raw_confirmed
         if source_endpoint_id and source_endpoint_id == expected_device['endpoint_id']:
             raise ValueError('Bridge 출력 장치를 입력으로 다시 캡처할 수 없습니다')
         self.expected_device = deepcopy(expected_device)
         self._cancelled = threading.Event()
         factory = renderer_factory or BridgeAudioTransport
         self.renderer = factory(self.expected_device, source_endpoint_id=source_endpoint_id)
-        self.observer = observer_factory(self.expected_device['container_id'])
+        self.observer = None if companion else observer_factory(self.expected_device['container_id'])
         self._clock = clock
         for value in (observation_timeout, monitor_interval, monitor_join_timeout):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
@@ -75,7 +94,10 @@ class BridgeDeviceTransport:
     def _refresh_binding(self):
         """Monitor-only read; initial validation runs before the monitor starts."""
         self._check_cancel()
-        self.observer.check()
+        if self._companion:
+            self._inspection.verify(self._paths, self._container)
+        else:
+            self.observer.check()
         self._check_cancel()
         self.renderer.check_binding()
         self._check_cancel()
@@ -103,10 +125,25 @@ class BridgeDeviceTransport:
             if not self._monitor_once():
                 return
 
+    def _open_control(self):
+        self._observer_pending = True
+        state = self.observer.open()
+        self._check_cancel()
+        pair_id = self.expected_device.get('bridge_id')
+        if pair_id is not None and pair_id != state.pair_id:
+            raise OSError('저장된 동글 또는 DualSense가 바뀌었습니다. 다시 찾고 장치를 직접 선택하세요.')
+        if self._inspection is not None:
+            fresh = self.observer.inspect_start()
+            self._inspection.verify(fresh)
+            if fresh.pair_id != pair_id or not (fresh.boot_raw or self._manual):
+                raise OSError('Bridge 장치와 출력 설정을 다시 확인하세요.')
+
     def open(self):
         self._check_cancel()
-        self._observer_pending = True
-        self.observer.open()
+        if self._companion:
+            self._inspection.verify(self._paths, self._container)
+        else:
+            self._open_control()
         self._check_cancel()
         self._renderer_pending = True
         self.renderer.open()
@@ -150,7 +187,8 @@ class BridgeDeviceTransport:
         if self._renderer_pending:
             try:
                 if self.renderer.close() is not True:
-                    raise RuntimeError('Bridge audio stream cleanup unconfirmed')
+                    detail = getattr(self.renderer.snapshot(), 'cleanup_error', '')
+                    raise RuntimeError('Bridge audio stream cleanup unconfirmed' + (' · ' + detail if detail else ''))
                 self._renderer_pending = False
             except Exception as exc:
                 errors.append(str(exc))
@@ -192,6 +230,15 @@ class LiveBridgeCaptureEngine(BridgeCaptureEngine):
     def battery_source(self):
         return getattr(self._transport.observer, 'battery_source', None)
 
+    def _configure_capture(self, owner):
+        from bridge_live_output import BridgeLiveOutputAdapter
+        from xinput_capture import CaptureSession
+        if (owner.request.config.mode == 'device' and isinstance(owner.capture, CaptureSession)
+                and isinstance(self._output, BridgeLiveOutputAdapter)):
+            if isinstance(self._transport, BridgeDeviceTransport):
+                self._transport.renderer.watch_loopback(owner.capture.device)
+            owner.loopback = owner.capture.enable_loopback_wait(self.input_timeout)
+
     def prepare(self, config, *args, **kwargs):
         with self._state_lock:
             epoch = self._epoch
@@ -217,11 +264,17 @@ class LiveBridgeCaptureEngine(BridgeCaptureEngine):
                 raise RuntimeError('Bridge input enumeration cleanup pending')
             try:
                 self._input_client = pa.PyAudio()
-                rows = _loopback_rows(self._input_client)
+                try:
+                    rows = _loopback_rows(self._input_client)
+                except (LookupError, OSError) as exc:
+                    raise ValueError('입력 장치를 확인할 수 없습니다. 연결과 Windows 기본 장치를 확인하세요.') from exc
                 matches = ([r for r in rows if r.get('is_default')] if self._capture_name is None else
                            [r for r in rows if r['name'] == self._capture_name])
                 if len(matches) != 1:
                     raise ValueError('선택한 입력 장치가 없거나 이름이 중복됩니다; 입력을 다시 선택하세요')
+                if self._capture_name is None:
+                    from bridge_audio_transport import verify_default_loopback
+                    verify_default_loopback(self._input_client, matches[0])
                 config = replace(config, device_index=int(matches[0]['index']), expected_device=matches[0])
             finally:
                 if self._input_client is not None:
@@ -258,14 +311,19 @@ def create_live_engine(settings, *, input_timeout, max_packet_frames, gains=None
     """Product factory: no fake transport or device-setting changes."""
     from bridge_live_output import BridgeLiveOutputAdapter
     from bridge_pipeline import BridgePipeline
+    # Rebuilding after a capture gap must keep the same output calibration.
+    pipeline = partial(BridgePipeline, gain_boost=settings.get('gain_boost', True))
     capture = settings['capture']
     source = (capture.expected_device or {}).get('endpoint_id') if capture.mode == 'device' else None
     transport = BridgeDeviceTransport(settings.get('expected_output'),
+                                      companion=settings.get('companion', False),
+                                      companion_confirmed=settings.get('companion_confirmed', False),
                                       manual_raw_confirmed=settings.get('manual_raw_confirmed', False),
+                                      inspection=settings.get('bridge_inspection'),
                                       source_endpoint_id=source, observation_timeout=input_timeout,
                                       monitor_interval=min(.1, input_timeout / 2))
     return LiveBridgeCaptureEngine(transport, input_timeout=input_timeout,
                                    max_packet_frames=max_packet_frames,
                                    capture_name=settings.get('capture_name'),
-                                   pipeline_factory=gains.wrap(BridgePipeline) if gains is not None else BridgePipeline,
+                                   pipeline_factory=gains.wrap(pipeline) if gains is not None else pipeline,
                                    output_factory=BridgeLiveOutputAdapter)

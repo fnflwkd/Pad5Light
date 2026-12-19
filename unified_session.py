@@ -17,6 +17,7 @@ class SessionLease:
     """One-way cancellation and a gate for callbacks belonging to this session."""
     def __init__(self, generation):
         self.generation = generation
+        self.input_format = None
         self.cancelled = threading.Event()
         self._lock = threading.RLock()
         self._cancel_lock = threading.Lock()
@@ -161,6 +162,17 @@ class UnifiedSession:
                 return None
             return getattr(self._owner, 'battery_source', None)
 
+    def capture_info(self, mode, generation):
+        """Only publish the current running owner's format. Never reopen input."""
+        from capture_status import active_capture
+        with self._lock:
+            state = self._status
+            if (state.phase != 'running' or state.active != mode or state.owner_mode != mode
+                    or state.generation != generation or self._lease is None
+                    or self._lease.generation != generation or self._lease.cancelled.is_set()):
+                return None, None
+            return active_capture(self._owner), self._lease.input_format
+
     def unavailable_reason(self, mode):
         """Declared product capability only; selecting/restoring performs no I/O."""
         self._check_mode(mode)
@@ -168,6 +180,17 @@ class UnifiedSession:
 
     def poll(self):
         return self.snapshot()
+
+    def acknowledge_error(self, generation):
+        """A fresh probe may retire only the error from a fully released run."""
+        with self._lock:
+            if (self._status.generation != generation or self._status.phase not in ('error', 'stopped')
+                    or not self._status.error
+                    or self._status.cleanup_pending or self._thread is not None
+                    or self._owner is not None or self._pending is not None):
+                return False
+            self._set(phase='stopped', error='', message='정지됨')
+            return True
 
     def select(self, mode):
         self._check_mode(mode)
@@ -198,13 +221,13 @@ class UnifiedSession:
             request = getattr(self._owner, method, None)
             return request is not None and request(*values)
 
-    def switch(self, mode, settings):
+    def switch(self, mode, settings, *, channel_request=None):
         self._check_mode(mode)
         with self._lock:
             self._set(selected=mode)
-            return self._request(mode, settings)
+            return self._request(mode, settings, channel_request)
 
-    def _request(self, mode, settings):
+    def _request(self, mode, settings, channel_request=None):
         if self._status.cleanup_pending or self._status.phase in ('starting', 'stopping', 'cleanup_failed'):
             return False
         if self._owner is not None and self._status.active == mode:
@@ -214,7 +237,7 @@ class UnifiedSession:
         generation = self._status.generation + 1
         lease = SessionLease(generation)
         # Snapshot dictionaries at acceptance; GUI edits do not mutate a launch.
-        self._pending = (mode, dict(settings), lease)
+        self._pending = (mode, dict(settings), lease, channel_request)
         if self._lease is not None:
             self._lease.invalidate()
         self._set(generation=generation, active=None, error='',
@@ -279,6 +302,7 @@ class UnifiedSession:
                     owner, lease = self._owner, self._lease
                     if owner is None:
                         if self._pending is None:
+                            self._lease = None
                             self._set(active=None, owner_mode=None, cleanup_pending=False,
                                       phase='error' if self._status.error else 'stopped',
                                       message='오류로 정지됨' if self._status.error else '정지됨')
@@ -292,7 +316,7 @@ class UnifiedSession:
                         if wait_for_barrier:
                             mode = settings = lease = None
                         else:
-                            mode, settings, lease = self._pending
+                            mode, settings, lease, channel_request = self._pending
                             self._pending = None
                             self._lease = lease
                             self._set(phase='starting', owner_mode=mode, message='출력 준비 중')
@@ -305,6 +329,18 @@ class UnifiedSession:
                     continue
                 if owner is None:
                     try:
+                        if channel_request is not None:
+                            # A slow session lookup must not block Stop or publish
+                            # an old format to a subsequent generation.
+                            try:
+                                lease.input_format = channel_request.prepare(settings)
+                            except Exception as exc:
+                                with self._lock:
+                                    if not lease.cancelled.is_set():
+                                        self._fail(exc)
+                                continue
+                            if lease.cancelled.is_set():
+                                continue
                         owner = self._factories[mode](settings)
                         with self._lock:
                             self._owner = owner
@@ -327,7 +363,9 @@ class UnifiedSession:
                                 self._pending = None
                             prior = self._status.error
                             detail = '정리 실패: ' + str(exc)
-                            error = prior if detail in prior else (prior + '\n' + detail).strip()
+                            # An incomplete close can return the exact backend error already shown.
+                            repeated = (prior and prior == str(exc)) or detail in prior
+                            error = prior if repeated else (prior + '\n' + detail).strip()
                             self._set(active=None, phase='cleanup_failed', cleanup_pending=True,
                                       error=error, message='정리 미완료 · 정지 버튼으로 재시도')
                             self._thread = None

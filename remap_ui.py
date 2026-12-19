@@ -11,6 +11,7 @@ from tkinter import font as tkfont
 from remap_connection import Applied, apply_connected, apply_common_connected
 from key_capture import KeyCapture, event_key
 from remap_state import has_pending_edits
+from pad_theme import LIGHT, palette
 from ui_viewport import place_popup, message_area
 from remapping import BUTTONS, OUTPUTS, GYRO_OUTPUTS, EMPTY, describe, editable, make_record, keys_text, device_operation, make_swipe, is_swipe, SWIPE_DIRECTIONS, easy_swipe
 
@@ -83,7 +84,8 @@ class RemapPanel:
         ttk.Entry(header,textvariable=self.preset_name,width=13).pack(side='left',padx=5,expand=True,fill='x')
         self.save_preset_button=ttk.Button(header,text='PC에 저장',command=self.save_preset)
         self.save_preset_button.pack(side='left',padx=(0,12))
-        self.preview_button=tk.Button(header,text='입력 테스트 시작',command=self.toggle_preview,width=18,font=('맑은 고딕',9,'bold'),background='#205EE5',foreground='white',disabledforeground='#ECF3FF',activebackground='#154CC3',activeforeground='white',relief='flat',padx=3,pady=6)
+        self.preview_button=tk.Button(header,text='입력 테스트 시작',command=self.toggle_preview,width=18,
+                                      font=('맑은 고딕',9,'bold'),relief='flat',padx=3,pady=6)
         self.preview_button.pack(side='left')
         help_icon(header,'오디오햅틱을 정지한 뒤 시작하세요. PC가 받은 패드 버튼 또는 Xbox로 전달한 버튼과 Pico 키보드 입력을 보여 줍니다. 테스트를 종료하거나 탭을 옮기면 감시를 멈춥니다.')
         self.read_button=ttk.Button(header,text='리맵 다시 읽기',command=self.read)
@@ -108,8 +110,7 @@ class RemapPanel:
         original=tk.PhotoImage(master=self.frame,file=str(Path(__file__).parent/'assets'/'dualsense-ui.png'))
         self.controller_image=original.zoom(3).subsample(4)
         self.history_font=tkfont.Font(root=self.frame,family='맑은 고딕',size=10,weight='bold')
-        self.pad=tk.Canvas(left,width=428,height=326,bg='#FFFFFF',highlightthickness=1,
-                           highlightbackground='#FFFFFF',highlightcolor='#205EE5',takefocus=True)
+        self.pad=tk.Canvas(left,width=428,height=326,highlightthickness=1,takefocus=True)
         self.pad.bind('<Button-1>',self.pad_press)
         self.pad.bind('<ButtonRelease-1>',self.pad_release)
         self.frame.bind('<Unmap>',lambda e:self.stop_preview() if e.widget is self.frame else None)
@@ -121,7 +122,7 @@ class RemapPanel:
         self.mapping_hint=ttk.Label(left,text='',width=1,anchor='center',style='Muted.TLabel')
         self.mapping_hint.pack(fill='x')
 
-        self.monitor=tk.Canvas(right,width=288,height=355,bg='#FFFFFF',highlightthickness=0)
+        self.monitor=tk.Canvas(right,width=288,height=355,highlightthickness=0)
         self.monitor.bind('<Configure>',lambda event:self.draw_history(force=True))
         editor=ttk.Frame(right);self.editor=editor;editor.grid(row=0,column=0,sticky='nsew')
         heading=ttk.Frame(editor);heading.pack(fill='x')
@@ -131,8 +132,8 @@ class RemapPanel:
         self.help_button.pack(side='right')
         summary=ttk.Frame(editor);summary.pack(fill='x',pady=(7,4))
         ttk.Label(summary,textvariable=self.selection_title,wraplength=118,width=18).pack(side='left')
-        ttk.Label(summary,text=' → ',foreground='#205EE5').pack(side='left')
-        ttk.Label(summary,textvariable=self.mapping_summary,foreground='#205EE5',wraplength=116,width=12).pack(side='left',fill='x',expand=True)
+        ttk.Label(summary,text=' → ',style='Accent.TLabel').pack(side='left')
+        ttk.Label(summary,textvariable=self.mapping_summary,style='Accent.TLabel',wraplength=116,width=12).pack(side='left',fill='x',expand=True)
         fields=ttk.Frame(editor);fields.pack(fill='x',pady=(4,5))
         ttk.Label(fields,text='실행 동작').pack(side='left',padx=(0,8))
         self.output=OutputChoice(fields,state='readonly',width=16);self.output.set('Keyboard')
@@ -181,7 +182,6 @@ class RemapPanel:
         self.turbo_button.pack(side='right')
         self.turbo_box=ttk.Frame(main)
         self.turbo_panel=SourceTurboPanel(app,self.turbo_box,self)
-        self.turbo_panel.state_label.configure(foreground='#915511')
         self.apply_bar=apply_bar=ttk.Frame(main);apply_bar.pack(fill='x',pady=4,padx=5)
         self.restore_temporary_button=None;self.retry_save_button=None
         self.troubleshoot_button=ttk.Button(apply_bar,text='리맵 문제 해결',command=self.remap_troubleshoot)
@@ -195,9 +195,35 @@ class RemapPanel:
         help_icon(apply_bar,'편집 취소는 마지막으로 읽은 설정을 불러옵니다. 임시 적용은 정상 종료 때 복원되며, Pico에 저장은 장치에 기록해 다음 연결에도 유지합니다.')
         self.status_label=ttk.Label(message_area(main,3),textvariable=self.status,wraplength=700,width=1,style='Muted.TLabel');self.status_label.pack(fill='x')
         main.bind('<Configure>',self.wrap_messages,add='+')
+        self._configure_colours()
         self.refresh();self.refresh_presets();self.choose_button(5)
         self.frame.bind('<Map>',lambda e:self.update_availability() if e.widget is self.frame else None)
         self.update_availability()
+
+    def _configure_colours(self):
+        c=self.colours=palette(self.frame)
+        self.muted='#546783' if c is LIGHT else c.muted
+        self.tile_border='#DDE5F0' if c is LIGHT else c.border
+        self.pad.configure(bg=c.card,highlightbackground=c.card,highlightcolor=c.accent)
+        self.monitor.configure(bg=c.card)
+        self.turbo_panel.state_label.configure(foreground='#915511' if c is LIGHT else c.warning)
+        self._preview_colours(self.in_test,disabled=self.preview_button.cget('state')=='disabled')
+
+    def _preview_colours(self,active,*,disabled=False):
+        c=self.colours
+        background='#b83b3b' if active else c.primary
+        if disabled:background='#788BA8' if c is LIGHT else c.inactive
+        hover='#154CC3' if c is LIGHT else c.primary_hover
+        self.preview_button.configure(background=background,foreground=c.on_primary,
+                                      disabledforeground='#ECF3FF' if c is LIGHT else c.disabled,
+                                      activebackground='#d14a4a' if active else hover,
+                                      activeforeground=c.on_primary)
+
+    def apply_theme(self):
+        """Repaint without resetting an in-progress gesture or expiring preview input."""
+        self._configure_colours()
+        self._paint_pad()
+        if self.in_test:self._paint_history()
 
     def show_turbo(self):
         if self.turbo_box.winfo_manager():
@@ -244,11 +270,7 @@ class RemapPanel:
         self.draw_pad()
 
     def draw_pad(self,event=None):
-        p=self.pad
-        p.delete('all')
         self.touch_start=None
-        self.hit_regions=[]
-        self.swipe_regions=[]
         matrix=self.pad_mode=='스와이프' and not self.in_test
         self.pad_tab.configure(style='TButton' if matrix else 'Selected.TButton')
         self.swipe_tab.configure(style='Selected.TButton' if matrix else 'TButton')
@@ -256,7 +278,15 @@ class RemapPanel:
             '장치 설정 미확인 · 다시 읽으세요.' if not self.snapshot else
             '한 손가락으로 클릭 없이 밀고 떼면 한 번 실행됩니다.' if matrix else
             '주황 점은 변경 대기 · 터치패드에서 드래그할 수 있습니다.')
-        if matrix:
+        self._paint_pad()
+
+    def _paint_pad(self):
+        p=self.pad
+        c=self.colours
+        p.delete('all')
+        self.hit_regions=[]
+        self.swipe_regions=[]
+        if self.pad_mode=='스와이프' and not self.in_test:
             self.draw_swipes(matrix=True)
             return
         width=max(428,p.winfo_width())
@@ -268,7 +298,7 @@ class RemapPanel:
             'L3':(196,184,24,22),'R3':(365,184,24,22),'PS':(280,175,12,11),'Mute':(280,212,16,10),
             'L2':(33,-17,21,13),'L1':(99,-17,21,13),'R2':(525,-17,21,13),'R1':(458,-17,21,13)}
         caption='Xbox 출력' if self.in_test and self.preview_mode=='xbox' else 'PC 수신' if self.in_test else '터치패드에서 드래그'
-        p.create_text(cx,18,text=caption,fill='#546783',font=('맑은 고딕',9,'bold'))
+        p.create_text(cx,18,text=caption,fill=self.muted,font=('맑은 고딕',9,'bold'))
         self.touch_bounds=(cx-77,47,cx+77,123)
         ready=self.edit_available()
         for i,name in enumerate(BUTTONS):
@@ -295,19 +325,21 @@ class RemapPanel:
             if '\n' in shown:bh=15
             fill,ink=self.tile_colours(i,selected,blocked,ready)
             shape=p.create_rectangle if bw>14 or bh>13 else p.create_oval
-            shape(x-bw,y-bh,x+bw,y+bh,fill=fill,outline='#FFFFFF' if selected else '#DDE5F0',width=1,tags=(f'button-{i}',))
+            shape(x-bw,y-bh,x+bw,y+bh,fill=fill,outline=c.on_primary if selected else self.tile_border,width=1,tags=(f'button-{i}',))
             p.create_text(x,y,text=shown,fill=ink,font=('Segoe UI Symbol' if len(shown)==1 else '맑은 고딕',10 if len(shown)==1 else 8,'bold'),tags=('mapping-label',f'mapping-{i}'))
             if i in (23,24):
-                p.create_text(x,y-bh-9,text='좌 버튼' if i==23 else '우 버튼',fill='#152641',font=('맑은 고딕',8,'bold'),tags=('touch-half-title',))
+                # Both themes use the same light touchpad in the controller image.
+                p.create_text(x,y-bh-9,text='좌 버튼' if i==23 else '우 버튼',fill=LIGHT.fg,font=('맑은 고딕',8,'bold'),tags=('touch-half-title',))
             if dirty and not self.in_test:
-                p.create_oval(x+bw-4,y-bh-4,x+bw+4,y-bh+4,fill='#EF8C23',outline='#FFFFFF')
+                p.create_oval(x+bw-4,y-bh-4,x+bw+4,y-bh+4,fill='#EF8C23',outline=c.card)
         if not self.in_test:self.draw_swipes()
 
     def tile_colours(self,i,selected,blocked,ready):
+        c=self.colours
         if blocked:return '#151b25','#A8B6CD'
         if self.preview_mask&(1<<i):return '#B85100','#FFFFFF'
-        if selected:return '#205EE5','#FFFFFF'
-        return '#F5F8FC','#152641' if self.in_test or ready else '#546783'
+        if selected:return c.primary,c.on_primary
+        return c.soft,c.fg if self.in_test or ready else self.muted
 
     def monitor_view(self,active):
         self.in_test=active
@@ -330,25 +362,29 @@ class RemapPanel:
         values=(self.preview_mask,tuple(self.recent_inputs))
         if not force and values==self.history_drawn:return
         self.history_drawn=values
-        if not self.in_test:return
+        if self.in_test:self._paint_history()
+
+    def _paint_history(self):
         p=self.monitor
+        c=self.colours
         p.delete('history')
         width=max(288,p.winfo_width())
-        def line(x,y,text,ink='#152641',size=10,anchor='w'):
+        def line(x,y,text,ink=c.fg,size=10,anchor='w'):
             p.create_text(x,y,text=text,anchor=anchor,fill=ink,font=('맑은 고딕',size,'bold'),tags='history')
         held=[name.replace('×','✕') for i,name in enumerate(BUTTONS) if name and self.preview_mask&(1<<i)]
         line(12,21,'현재 눌린 버튼',size=12)
-        line(width-12,21,f'{len(held)}개','#546783',anchor='e')
-        p.create_rectangle(12,51,width-12,128,fill='#FFF2DF' if held else '#F5F8FC',outline='',tags='history')
+        line(width-12,21,f'{len(held)}개',self.muted,anchor='e')
+        p.create_rectangle(12,51,width-12,128,fill=c.warning_bg if held else c.soft,outline='',tags='history')
         active=history_lines(held,self.history_font.measure,width-45,3) or ['없음']
+        held_ink='#964200' if c is LIGHT else c.warning
         for i,value in enumerate(active):
-            line(width/2,89+(i-(len(active)-1)/2)*22,value,'#964200' if held else '#546783',anchor='center')
+            line(width/2,89+(i-(len(active)-1)/2)*22,value,held_ink if held else self.muted,anchor='center')
         line(12,163,'최근 입력',size=12)
-        line(width-12,163,'최근 2.5초','#546783',anchor='e')
+        line(width-12,163,'최근 2.5초',self.muted,anchor='e')
         names=[('Pico '+name if isinstance(name,PicoKey) else name) for _,name in self.recent_inputs]
         lines=history_lines(names,self.history_font.measure,width-36)
         for i,value in enumerate(lines or ['입력을 기다리고 있습니다.']):
-            line(16,208+i*31,value,'#205EE5' if lines else '#546783')
+            line(16,208+i*31,value,c.accent if lines else self.muted)
 
     def step_button(self,direction):
         if self.in_test or not self.edit_available():return
@@ -592,19 +628,20 @@ class RemapPanel:
         return OUTPUT_LABELS.get(describe(rows[0])[1],describe(rows[0])[1])
     def draw_swipes(self,matrix=False):
         p=self.pad
+        c=self.colours
         w=max(428,p.winfo_width())
         half=w//2
         if matrix:
-            p.create_text(half,23,text='처음 손가락을 댄 쪽과 밀 방향을 고르세요.',fill='#546783',font=('맑은 고딕',10))
+            p.create_text(half,23,text='처음 손가락을 댄 쪽과 밀 방향을 고르세요.',fill=self.muted,font=('맑은 고딕',10))
         baseline=self.snapshot or self.edit_baseline
         for side,title in enumerate(('왼쪽','오른쪽')):
             ox=side*half
             if matrix:
-                colour='#E7EFFF' if self.gesture and bool(self.gesture&4)==bool(side) else '#F1F5FA'
+                colour=c.tint if self.gesture and bool(self.gesture&4)==bool(side) else c.bg
                 p.create_rectangle(ox+5,49,ox+half-5,87,fill=colour,outline='')
-                p.create_text(ox+half/2,68,text=title+' 시작',fill='#152641',font=('맑은 고딕',11,'bold'))
+                p.create_text(ox+half/2,68,text=title+' 시작',fill=c.fg,font=('맑은 고딕',11,'bold'))
             else:
-                p.create_text(ox+7,303,text=title,anchor='w',fill='#546783',font=('맑은 고딕',9,'bold'))
+                p.create_text(ox+7,303,text=title,anchor='w',fill=self.muted,font=('맑은 고딕',9,'bold'))
             for direction,arrow in enumerate(('↑','↓','←','→')):
                 gesture=0x80|direction|(4 if side else 0)
                 selected=self.gesture==gesture
@@ -614,15 +651,15 @@ class RemapPanel:
                 else:
                     step=(half-59)/4
                     x1=ox+51+step*direction;y1=288;x2=x1+step-5;y2=319
-                p.create_rectangle(x1,y1,x2,y2,outline='#205EE5' if selected else '#DDE5F0',fill='#E7EFFF' if selected or value!='—' else '#F5F8FC')
-                p.create_text(x1+24 if matrix else (x1+x2)/2,(y1+y2)/2,text=arrow,fill='#205EE5' if selected or value!='—' else '#152641',font=('Segoe UI Symbol',14,'bold'))
+                p.create_rectangle(x1,y1,x2,y2,outline=c.accent if selected else self.tile_border,fill=c.tint if selected or value!='—' else c.soft)
+                p.create_text(x1+24 if matrix else (x1+x2)/2,(y1+y2)/2,text=arrow,fill=c.accent if selected or value!='—' else c.fg,font=('Segoe UI Symbol',14,'bold'))
                 if matrix:
                     label='미지정' if value=='—' else value
-                    p.create_text(x1+47,(y1+y2)/2,text=label if len(label)<17 else label[:15]+'…',anchor='w',fill='#205EE5' if selected else '#546783',font=('맑은 고딕',9,'bold'))
+                    p.create_text(x1+47,(y1+y2)/2,text=label if len(label)<17 else label[:15]+'…',anchor='w',fill=c.accent if selected else self.muted,font=('맑은 고딕',9,'bold'))
                 def records(rows,disabled):
                     return [r for i,r in enumerate(rows) if not disabled&(1<<i) and is_swipe(r) and r[4]==gesture]
                 if records(self.rows,self.disabled)!=(records(baseline.rows,baseline.disabled) if baseline else []):
-                    p.create_oval(x2-7,y1-2,x2+1,y1+6,fill='#EF8C23',outline='#FFFFFF')
+                    p.create_oval(x2-7,y1-2,x2+1,y1+6,fill='#EF8C23',outline=c.card)
                 self.swipe_regions.append((gesture,x1,y1,x2,y2))
     def swipe_hit(self,event):
         return next((g for g,x1,y1,x2,y2 in getattr(self,'swipe_regions',[]) if x1<=event.x<=x2 and y1<=event.y<=y2),None)
@@ -673,7 +710,8 @@ class RemapPanel:
         except Exception as e:
             self.stop_preview();self.status.set(str(e))
     def begin_monitor(self):
-        self.preview_button.configure(text='■ 입력 테스트 종료',background='#b83b3b',foreground='white',activebackground='#d14a4a',activeforeground='white')
+        self.preview_button.configure(text='■ 입력 테스트 종료')
+        self._preview_colours(True)
         self.monitor_view(True)
         self.update_preview()
     def update_preview(self):
@@ -730,7 +768,9 @@ class RemapPanel:
         except Exception as exc:errors.append(str(exc))
         if self.preview_mode=='xbox':self.preview=self.device_preview
         self.preview_mode='device';self.preview_mask=0
-        if hasattr(self,'preview_button') and self.preview_button.winfo_exists():self.preview_button.configure(text='입력 테스트 시작',background='#205EE5',foreground='white',disabledforeground='#ECF3FF',activebackground='#154CC3',activeforeground='white')
+        if hasattr(self,'preview_button') and self.preview_button.winfo_exists():
+            self.preview_button.configure(text='입력 테스트 시작')
+            self._preview_colours(False,disabled=self.colours is not LIGHT and self.preview_button.cget('state')=='disabled')
         if hasattr(self,'preview_hint') and self.preview_hint.winfo_exists():self.preview_hint.configure(text='패드의 버튼을 클릭하여 오른쪽에서 설정하세요.')
         if getattr(self,'in_test',False):self.monitor_view(False)
         if errors:
@@ -825,9 +865,6 @@ class RemapPanel:
         self.advanced=win;win.geometry('690x540')
         box=ttk.Frame(win,padding=16);box.pack(fill='both',expand=True)
         ttk.Label(box,text='설정을 선택하고 이 창을 닫으면 동작 편집에서 바꿀 수 있습니다.').pack(anchor='w')
-        style=ttk.Style();style.configure('Remap.Treeview',background='#FFFFFF',fieldbackground='#FFFFFF',foreground='#152641',rowheight=26)
-        style.configure('Remap.Treeview.Heading',background='#F1F5FA',foreground='#152641')
-        style.map('Remap.Treeview',background=[('selected','#E7EFFF')],foreground=[('selected','#205EE5')])
         listing=ttk.Treeview(box,style='Remap.Treeview',columns=('on','input','output'),show='headings',height=12,selectmode='browse');self.advanced_list=listing
         for key,title,width in [('on','켜짐',55),('input','입력',375),('output','출력',190)]:listing.heading(key,text=title);listing.column(key,width=width,minwidth=45)
         for i,r in enumerate(self.rows):listing.insert('','end',iid=str(i),values=('✓' if not self.disabled&(1<<i) else '—',*describe(r)))
@@ -944,7 +981,8 @@ class RemapPanel:
             if button is not None and button.winfo_exists():button.configure(state='normal' if target is not None and not busy else 'disabled')
         self.save_preset_button.configure(state='normal' if draft_ready and not self.pending_keyboard else 'disabled')
         for button in self.preset_buttons:button.configure(state='normal' if preset_ready else 'disabled')
-        self.preview_button.configure(state='normal' if preview_ready else 'disabled',background=('#b83b3b' if self.preview_timer is not None else '#205EE5') if preview_ready else '#788BA8')
+        self.preview_button.configure(state='normal' if preview_ready else 'disabled')
+        self._preview_colours(self.in_test,disabled=not preview_ready)
         if editor_ready:self.output_changed();self.mode_changed()
         if not preview_ready and self.preview_timer is not None:self.stop_preview()
         if self.preview_timer is None:

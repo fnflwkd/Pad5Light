@@ -1,5 +1,5 @@
 """Small durable state files; no background tasks."""
-import json,os,tempfile,subprocess
+import json,os,tempfile,subprocess,time
 from pathlib import Path
 
 _UNCHECKED = object()
@@ -13,6 +13,21 @@ def check_settings_source(path, expected):
         current = None
     if current != expected:
         raise ValueError(f'{path.name} 파일이 변경되었습니다. 앱을 다시 열어 설정을 확인하세요.')
+
+
+def replace_settings_file(temp, path, expected):
+    """Retry short Windows access conflicts without accepting an external edit."""
+    delays = (0.0, 0.01, 0.02)
+    for attempt, wait in enumerate(delays, 1):
+        if wait:
+            time.sleep(wait)
+        check_settings_source(path, expected)
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, 'winerror', None) != 5 or attempt == len(delays):
+                raise
 
 
 def atomic_json(path, data, *, allow_nan=True, staging_path=None, expected_source=_UNCHECKED):
@@ -41,9 +56,10 @@ def atomic_json(path, data, *, allow_nan=True, staging_path=None, expected_sourc
                 stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        if expected_source is not _UNCHECKED:
-            check_settings_source(path, expected_source)
-        os.replace(temp, path)
+        if expected_source is _UNCHECKED:
+            os.replace(temp, path)
+        else:
+            replace_settings_file(temp, path, expected_source)
         temp = None
         return written
     finally:

@@ -55,6 +55,8 @@ EN.update({
 EN.update({'정리 미확인':'Cleanup unconfirmed','정지 중':'Stopping','번 프리셋 삭제됨':' preset deleted'})
 
 EN.update({
+    '오디오 입력 대기': 'Waiting for audio input',
+    '오디오 입력 대기 · 재생 시 자동 처리': 'Waiting for audio input · Auto-resume on playback',
     '게임별 캡처에 요청할 형식입니다. 게임의 원본 채널 수와 다를 수 있습니다.':
         'Requested game capture format. The game may use a different channel count.',
     '장치 전체 · 표시된 값과 실제 캡처 형식이 다를 수 있습니다.':
@@ -71,18 +73,15 @@ EN.update({
         'Stereo uses L/R only and bypasses the mix limiter.\n5.1 and 7.1 reuse your saved mix settings.',
     '센터·후방·LFE 합산과 제한은 5.1·7.1에서만 적용됩니다.':
         'Center, surround and LFE mixing and limiting apply only to 5.1 and 7.1.',
+    '자동 선택 (권장)': 'Automatic (recommended)',
     ('장치 전체는 Windows 캡처 형식을 따릅니다. 게임 설정과 다를 수 있습니다.\n'
-     '선택한 게임만 캡처할 때는 정지 중에 2·6·8채널 중 요청할 형식을 고릅니다.\n'
      '2채널은 좌우만 사용합니다. 추가 채널 합산과 제한은 적용되지 않습니다.\n'
      '5.1·7.1은 전면 L/R에 센터·후방·LFE를 선택해 더합니다.\n'
-     '7.1(0x63f)은 후방을 켜면 후방과 측면을 좌우별로 평균해 더합니다.\n\n'
-     '기존 BAT 기준은 장치 전체에서 센터·후방·LFE와 PC 필터를 모두 끈 상태입니다.\n'
+     '7.1(0x63f)은 후방을 켜면 후방과 측면을 좌우별로 평균해 더합니다.\n'
      '이 화면에서 Studio 필터와 귀로 듣는 소리는 바뀌지 않습니다.'):
         ('Whole-device capture uses the Windows format, which can differ from game settings.\n'
-         'For a selected game, request 2, 6 or 8 channels while stopped.\n'
          'Stereo uses L/R only and bypasses extra channel mixing and limiting.\n'
          '5.1 and 7.1 can add center, surround and LFE to front L/R.\n'
-         'In 7.1 (0x63f), enabling surround adds the average of back and side on each side.\n\n'
-         'The original BAT used whole-device capture with all extra channels and the PC filter off.\n'
+         'In 7.1 (0x63f), enabling surround adds the average of back and side on each side.\n'
          'These settings preserve the Studio filters and the audio you hear.'),
 })

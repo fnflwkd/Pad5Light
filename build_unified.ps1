@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw 'USB observation helper build failed' }
 if ($LASTEXITCODE -ne 0) { throw 'USB observation decoder self-test failed' }
 & "$PSScriptRoot/native/build-vigem.ps1" -PythonExe $PythonExe
 if ($LASTEXITCODE -ne 0) { throw 'Native ViGEm client build failed' }
-& $PythonExe scripts/build_qa134_helper.py --receipt build/unified-helper-build.json
+& $PythonExe scripts/build_process_capture.py --receipt build/unified-helper-build.json
 if ($LASTEXITCODE -ne 0) { throw 'Process capture helper build failed' }
 & $PythonExe scripts/unified_build_provenance.py snapshot build/unified-build-inputs.json
 if ($LASTEXITCODE -ne 0) { throw 'Unified build input snapshot failed' }
@@ -81,6 +81,6 @@ try {
 if ($unifiedProcess.ExitCode -ne 0 -or !(Test-Path -LiteralPath $unifiedReport)) { throw 'Unified frozen smoke test failed' }
 $unifiedCheck = Get-Content -Raw -LiteralPath $unifiedReport | ConvertFrom-Json
 if (!$unifiedCheck.passed -or !$unifiedCheck.frozen -or !$unifiedCheck.gui_widgets_created) { throw 'Incomplete unified frozen smoke result' }
-& $PythonExe scripts/verify_unified_qa134.py "$DistPath/Pad5Light" --report (Join-Path $QaReportDir 'final-build-verification.json')
+& $PythonExe scripts/verify_unified_build.py "$DistPath/Pad5Light" --report (Join-Path $QaReportDir 'final-build-verification.json')
 if ($LASTEXITCODE -ne 0) { throw 'Unified frozen code/version verification failed' }
 Write-Host "Built: $unifiedExecutable"

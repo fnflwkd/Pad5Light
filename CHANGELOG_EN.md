@@ -2,6 +2,50 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.6 — 2026-12-19
+
+### 1. DS5BridgeLight and DS5 Bridge Companion
+
+- **Use Pad5Light audio haptics alongside DS5 Bridge Companion.** Keep your Companion settings and button remaps. We tested this combination on hardware.
+- Stop output before changing the USB mode in Companion. Pad5Light detects the new device automatically and remembers your output for each mode. Check the target before restarting.
+
+#### First-time setup in Companion
+
+**Turn Haptics on and leave Companion’s own Audio Haptics off.** You can keep your button remaps.
+
+| Companion control | Setting |
+|---|---|
+| Haptics → Haptics Enabled | **ON** |
+| Haptics gain | **100%** |
+| Audio Haptics / Reactive | **OFF** |
+| Controller Quiet | **OFF** |
+
+1. In Companion, check that you have the right Bridge and standard DualSense connected. Turn off in-game rumble and trigger effects. Stop audio mirroring, vibration tests and Trigger Lab previews.
+2. In Windows, enable the Bridge speaker for the current USB mode. Keep game audio on your usual speakers or headset.
+3. In Pad5Light, select **DS5BridgeLight → Output settings → With Companion**. Check the USB mode and output device, then select **Confirm & start**.
+
+Adjust vibration strength with **Gain in Pad5Light**. Leave Companion’s haptics gain at 100%.
+
+### 2. Stronger DS5BridgeLight vibration
+
+- If vibration feels weak, try **Gain boost above 130%**. The boost makes changes at higher gain settings more noticeable.
+- The boost is on by default. Stop output to turn it off or back on in the Bridge output settings.
+
+### 3. Wait for audio and resume automatically
+
+- With Bridge set to **Whole device**, you can start before launching a game or playing music.
+- When playback stops, Pad5Light waits for input and resumes automatically when audio returns on the same device.
+
+### 4. Dark mode
+
+- Switch between light and dark mode while the app is running. Pad5Light remembers your choice.
+
+### 5. Automatic audio input and channel selection
+
+- Pad5Light detects the default Windows playback device and selects stereo, 5.1 or 7.1 to match its format.
+- **Selected game only** checks the game's audio session in Windows first. If channel information is unavailable, capture stays limited to the game and its child processes.
+- Existing manual channel settings are preserved. Select **Automatic (recommended)** to detect the format each time you start.
+
 ## Pad5Light 1.4.5 — 2026-12-13
 
 - Stopping vibration now takes priority during shutdown. Fixed stale output and cancelled jobs taking effect during transitions.

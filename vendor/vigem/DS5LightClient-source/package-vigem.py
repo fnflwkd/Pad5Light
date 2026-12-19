@@ -16,5 +16,5 @@ for name in ('AUTHORS','DISCLAIMER'):
     if path.exists():shutil.copyfile(path,notices/('mingw-'+name+'.txt'))
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 data=dict(upstream='https://github.com/nefarius/ViGEmClient',commit='b66d02d57e32cc8595369c53418b843e958649b4',compiler='Zig 0.13.0 x86_64 Windows',compiler_archive_sha256='d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158',scope='DS5Light Xbox-only client, not a general DS4 replacement',abi=2,dll_sha256=sha(root/'vendor/vigem/DS5LightViGEmClient.dll'),source_sha256={str(p.relative_to(root)).replace('\\','/'):sha(p) for p in source.rglob('*') if p.is_file()})
-(root/'vendor/vigem/DS5LightClient-manifest.json').write_text(json.dumps(data,indent=2),encoding='utf8')
+(root/'vendor/vigem/DS5LightClient-manifest.json').write_text(json.dumps(data,indent=2),encoding='utf8',newline='\n')
 print('Local ViGEm client, source and notices prepared:',data['dll_sha256'])

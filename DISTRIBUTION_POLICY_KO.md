@@ -1,6 +1,8 @@
 # DS5 Light 배포 조건 안내
 
-정식 조건은 LICENSE.txt입니다. 이 문서는 이해를 돕기 위한 설명입니다.
+[English](#english)
+
+정식 조건은 [LICENSE.txt](LICENSE.txt)입니다. 이 문서는 이해를 돕기 위한 설명입니다.
 
 | 사례 | 정책 |
 |---|---|
@@ -17,7 +19,28 @@
 아이콘 원본의 권한을 확정하는 문서는 아닙니다. 등록·분쟁·상업적 예외 계약에
 사용할 경우 실제 창작 기여와 권리 귀속, 조항의 집행 가능성을 별도 검토해야 합니다.
 
-이 조건은 공개 배포 준비 중인 현재 소스에 명시했습니다. 이미 전달한 과거 ZIP에
+이 조건은 현재 공개 소스에 명시했습니다. 이미 전달한 과거 ZIP에
 소급하여 조건이 적용된다고 주장하지 않습니다. 외부 오픈소스 고지도 변경하지 않습니다.
 GitHub 저장소 및 새 실행 배포물에는 LICENSE.txt와 외부 고지를 함께 포함해야 합니다.
-아이콘·네이티브 의존성의 남은 점검 사항은 PUBLIC_RELEASE_CHECK_KO.md를 참고하세요.
+아이콘과 외부 구성 요소의 출처·권리 범위는 [이미지 고지](assets/pad5/NOTICE.md)와 [SOURCES.md](SOURCES.md)를 참고하세요.
+
+## English
+
+### DS5 Light distribution policy
+
+This summary is for convenience. The [Korean license](LICENSE.txt) governs. An [English translation](LICENSE_EN.txt) is available.
+
+| Use | Conditions |
+|---|---|
+| Personal use free of charge | Allowed |
+| Modifying the code for your own use | Allowed |
+| Redistributing a modified version free of charge | Keep the license, credits and third-party notices. Identify the changes and who made them. You may keep your modified source private. |
+| Using the app in monetized streams or videos, including YouTube and Twitch | Allowed |
+| Selling the original or a modified version | Requires prior written permission |
+| Including it in a paid controller, app or bundle | Requires prior written permission |
+| Offering its features through a paid subscription or remote service | Requires prior written permission |
+| Obtaining and using the original Studio code independently | The original MIT license applies |
+
+These terms cover only the rights the licensor holds. They leave open whether AI-generated material qualifies for protection and who holds rights to the original icon. For registration, disputes or commercial exceptions, review the creative contributions, ownership and enforceability separately.
+
+These terms accompany the current source. They make no claim of retroactive application to ZIP files distributed earlier. Third-party licenses and notices remain in effect. Keep `LICENSE.txt` and the applicable third-party notices with the GitHub repository and new binary distributions. See the [artwork notice](assets/pad5/NOTICE.md) and [SOURCES.md](SOURCES.md) for credits and rights information.

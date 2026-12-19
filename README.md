@@ -1,12 +1,14 @@
-# Pad5Light 1.4.5
+# Pad5Light 1.4.6
 
 ![Pad5Light](assets/pad5/banner.png)
 
-[English](README_EN.md) · [다운로드](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.5) · [사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정](SETUP_KO.md) · [업데이트](CHANGELOG.md)
+[English](README_EN.md) · [다운로드](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.6) · [사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정](SETUP_KO.md) · [업데이트](CHANGELOG.md)
 
 게임 소리를 컨트롤러 진동으로 전달하는 Windows 프로그램입니다. 기존 DS5Light에서 이름을 바꾸고 여섯 가지 출력 모드를 통합했습니다.
 
-> 장치별 실기 검증이 진행 중이며, 특히 Bridge와 Flydigi 모델별 호환성·진동 품질은 충분히 검증되지 않았습니다.
+**DS5 Bridge Companion**의 버튼 리맵과 Pad5Light 오디오햅틱을 함께 쓸 수 있습니다. 다크 모드와 스테레오·5.1·7.1 자동 감지도 추가했습니다.
+
+일반 창 왼쪽 아래 또는 좁은 창 상단의 **Language / 언어**에서 **한국어**나 **English**를 선택한 뒤 앱을 다시 실행하세요.
 
 ## 출력 선택
 
@@ -40,6 +42,8 @@ Windows 10/11 x64용입니다. `_internal` 폴더를 삭제하거나 실행 파�
 새 설정의 PC 억제 필터는 켜짐 55%입니다. 기존에 저장한 꺼짐 설정도 유지됩니다. 게임별 프리셋에는 선택 모드와 Bridge, XInput, SwitchLight 두 모드, APEX 6 Pro의 장치·출력 설정·강도 및 지원하는 곡선이 함께 저장됩니다. DS5Light는 조회한 강도와 설정을 PC에 보관합니다. 게임 프리셋을 불러와도 Studio에 자동 기록되지 않습니다.
 
 ## 안내
+
+[장치 설정](DEVICE_SETTINGS_KO.txt) · [버튼 리매핑](REMAPPING_KO.md) · [Xbox 호환 모드](XBOX_KO.txt)
 
 [사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정값과 설정법](SETUP_KO.md) · [업데이트 내역](CHANGELOG.md)
 

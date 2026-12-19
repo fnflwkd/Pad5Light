@@ -1,6 +1,6 @@
 """Switch 1 Pro-compatible Bluetooth HID body rumble, using existing hidapi.
 
-Only protocol facts are used from the sources in docs/switch-bluetooth-research.md.
+Only protocol facts are used from the sources in SOURCES.md.
 The stereo frequency-band mapping and gain ceiling are experimental host policy.
 HAC-013 descriptor evidence: HIDMaestro contributors (MIT), revision
 e98891bcdd167a1799bf96e484b389552a801cc8; licenses/switch-haptics-references.txt.

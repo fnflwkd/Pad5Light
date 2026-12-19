@@ -13,7 +13,32 @@ import math
 import numpy as np
 
 from core import Controls
+from studio_gain import studio_gain
 from studio_pipeline import StudioPipeline, StudioSettings
+
+
+def _bridge_waveform(block, studio):
+    """Use spare rear-channel range only for synthesized-only Studio Mix.
+
+    tanh followed by Mix bounds this signal to +/-0.5, also after AA. Keep
+    the original mapping through the 130% profile default. Above it, add
+    up to 70% of the limited waveform (peak <= 0.85). Other modes and
+    nonzero Native mixes have different bounds and retain their old mapping.
+    """
+    wave = block.waveform
+    if studio.mode != 1 or studio.native_level or studio.haptics_gain <= 1.3:
+        return wave
+
+    # Fade in over 4..8 nominal 8-bit steps of *drive*, before carrier
+    # modulation. Never chase a zero crossing or normalize a whole packet.
+    # A shared factor preserves L/R balance, with no lookahead or new tail.
+    env = block.analysis.gated_envelope
+    gain = studio_gain(studio.intensity, studio.haptics_gain, studio.mode)
+    drive = np.maximum(env[:, 0], env[:, 1]) * gain * 127
+    t = np.clip((drive - 4) / 4, 0, 1)
+    fade = t * t * (3 - 2 * t)
+    extra = np.float32(studio.haptics_gain - 1.3)
+    return wave * (1 + extra * fade[:, None])
 
 
 def pack_bridge_pcm(waveform):
@@ -63,10 +88,15 @@ class BridgePipeline:
     processing do not enumerate devices, open capture/render, or write settings.
     A silence packet remains PCM; missing input and stopping belong to output.
     """
-    def __init__(self, controls=Controls(), studio=StudioSettings()):
+    def __init__(self, controls=Controls(), studio=StudioSettings(), *, gain_boost=True):
+        if type(gain_boost) is not bool:
+            raise ValueError('Bridge gain boost must be a boolean')
+        self._gain_boost = gain_boost
         self.processing = StudioPipeline(controls, studio)
 
     def process(self, pcm, *, sample_rate=48000):
         with self.processing._lock:
+            studio = self.processing.studio
             block = self.processing.process(pcm, sample_rate=sample_rate)
-            return BridgePcmBlock(pack_bridge_pcm(block.waveform), len(pcm), peak=block.peak)
+            wave = _bridge_waveform(block, studio) if self._gain_boost else block.waveform
+            return BridgePcmBlock(pack_bridge_pcm(wave), len(pcm), peak=block.peak)

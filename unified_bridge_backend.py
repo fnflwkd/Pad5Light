@@ -13,9 +13,10 @@ import threading
 from unified_session import BackendState
 
 
+BRIDGE_WAITING = '오디오 입력 대기'
 BRIDGE_UNAVAILABLE_REASON = (
-    'DS5BridgeLight 출력 장치 선택과 이번 시작의 수동 raw 설정 확인이 필요합니다. '
-    'Bridge DSP OFF·강도 100%·다른 출력 중지를 확인하세요. 실기 호환성은 미검증입니다.'
+    'Bridge 출력 설정에서 장치를 다시 찾으세요. 수동 raw 확인이 표시되면 '
+    'Reactive OFF와 다른 진동 중지를 확인하세요. 실기 호환성은 미검증입니다.'
 )
 
 
@@ -82,8 +83,9 @@ class BridgeBackend:
 
     def _set(self, *, ready=False, finished=False, message='', error=None):
         with self._lock:
-            self._state = BackendState(ready=ready and not self._is_cancelled(),
-                                       finished=finished, message=message,
+            if ready and self._is_cancelled():
+                return  # A step returning after Stop must not restore its status.
+            self._state = BackendState(ready=ready, finished=finished, message=message,
                                        error=self._state.error if error is None else error)
 
     def start(self, lease):
@@ -132,6 +134,10 @@ class BridgeBackend:
         errors = [state.error] if state.error else []
         errors.extend(str(error) for error in state.cleanup_errors)
         detail = '\n'.join(errors)
+        if self.settings.get('companion') and '-9999' in detail:
+            # PortAudio's generic host error is not proof of a USB mode change.
+            detail = ('Bridge 오디오 오류 · USB 모드 전환 또는 연결을 확인하세요. '
+                      '정리 미완료 시 정리 재시도 후 패드가 준비되면 다시 찾으세요.\n' + detail)
         if detail:
             with self._lock:
                 previous = self._state.error
@@ -143,7 +149,9 @@ class BridgeBackend:
             if self._is_cancelled():
                 return
             if self._engine_factory is None:
-                if not self.settings.get('expected_output') or self.settings.get('manual_raw_confirmed') is not True:
+                if not self.settings.get('expected_output') or (
+                        self.settings.get('manual_raw_confirmed') is not True
+                        and self.settings.get('bridge_inspection') is None):
                     self._set(error=BRIDGE_UNAVAILABLE_REASON)
                     return
                 from bridge_live_device import create_live_engine
@@ -171,13 +179,22 @@ class BridgeBackend:
                 state = self._remember_engine_state()
                 if not state.running or state.cleanup_pending:
                     break
-                message = ('Bridge 테스트 주입 실행 중 · 실기 미검증' if self._engine_factory is not None else
-                           'Bridge PCM 출력 중 · 수동 raw 조건 / 실기 미검증')
+                # Waiting still owns the active route. A single empty poll or
+                # partial packet does not, by itself, establish an input gap.
+                if getattr(engine, 'waiting_for_input', False) is True:
+                    message = BRIDGE_WAITING
+                elif self._engine_factory is not None:
+                    message = 'Bridge 테스트 주입 실행 중 · 실기 미검증'
+                else:
+                    check = ('Companion 병용 · 오디오 전용' if self.settings.get('companion')
+                             else '수동 확인' if self.settings.get('manual_raw_confirmed') else '초기 설정 확인')
+                    message = f'Bridge PCM 출력 중 · {check} / 실기 미검증'
                 self._set(ready=True, message=message)
                 # A completed packet is already paced by capture/render I/O.
                 # Sleeping again can fall behind high-rate source blocks. Poll
                 # only while input is absent; cancellation is checked each step.
-                if block is None and self._cancelled.wait(self._poll_interval):
+                if (block is None and getattr(engine, 'loopback_progress', False) is not True
+                        and self._cancelled.wait(self._poll_interval)):
                     break
         except BaseException as exc:
             self._set(error=f'{type(exc).__name__}: {exc}')

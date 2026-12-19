@@ -256,6 +256,16 @@ def self_test(report, *, gui=False):
                     raise AssertionError(asdict(session.snapshot()))
                 app.start()
                 wait_phase('running', 'ds5light')
+                from localization import load_dark_mode
+                from pad_theme import DARK, LIGHT
+                generation = session.snapshot().generation
+                app.layout.menu.invoke(0)
+                root.update()
+                if (not load_dark_mode(app.ui_path) or app.quick_card['bg'] != DARK.card
+                        or session.snapshot().generation != generation or owners != {'ds5light'}
+                        or leases[-1].cancelled.is_set() or not visible(app.stop_button)):
+                    raise AssertionError('Dark mode interrupted the active output or failed to apply')
+                result['dark_mode_active_output'] = True
                 # Exercise every ordered pair, including the HID routes.
                 transitions = []
                 for mode in directed_route_walk(LABELS)[1:]:
@@ -292,6 +302,11 @@ def self_test(report, *, gui=False):
                 if not result['all_directed_transitions']:
                     raise AssertionError('Output transition matrix incomplete')
                 result['stop_confirmed'] = True
+                app.layout.theme_switch.invoke()
+                root.update()
+                if load_dark_mode(app.ui_path) or app.quick_card['bg'] != LIGHT.card or owners:
+                    raise AssertionError('Light mode was not restored while stopped')
+                result['theme_roundtrip'] = True
                 if any(lease.dispatch(lambda: events.append(['unexpected', 'late'])) for lease in leases):
                     raise AssertionError('Retired session accepted callback')
                 result['late_lease_rejected'] = True

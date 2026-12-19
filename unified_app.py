@@ -11,7 +11,10 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from app import App, AUTO, CHANNELS, LIMITERS, BG, MUTED, ACCENT, tr
+from app import App, AUTO, CHANNELS, LIMITERS, tr
+from audio_detection import detect_audio
+from audio_selection import AudioPreview, DefaultDeviceRequest, GameChannelRequest
+from localization import LANGUAGE, load_dark_mode, save_dark_mode
 from audio import InstanceLock
 from core import Controls
 from process_list import process_identity
@@ -20,7 +23,10 @@ from xinput_diagnostics import XInputDiagnostics
 from unified_desktop import DesktopResources
 from shutdown_cleanup import ShutdownTrace, shutdown_phase
 from unified_session import UnifiedSession
-from unified_settings import UnifiedSettingsStore, XInputSettingsPanel, BridgeSettingsPanel, default_curve
+from unified_bridge_backend import BRIDGE_WAITING
+from bridge_discovery import BridgeAutoScan, BridgeDiscovery
+from unified_settings import (UnifiedSettingsStore, XInputSettingsPanel, BridgeSettingsPanel,
+                              default_curve, bridge_text)
 from xinput_pipeline import CURVE_MIN, CURVE_MAX, CURVE_STEP, validate_curve
 from hid_haptics_settings import HidHapticsSettingsPanel
 from unified_routes import (HID_MODES, ROUTES, SWITCH_BT_GUIDE, XINPUT_BT_GUIDE,
@@ -32,8 +38,48 @@ PHASES = {'stopped': '정지', 'starting': '준비 중', 'running': '실행 중'
           'stopping': '종료 중', 'cleanup_failed': '정리 미완료', 'error': '오류로 정지'}
 
 
-from pad_layout import Dashboard, CurvePlot, CARD, BORDER, show
+from pad_layout import Dashboard, CurvePlot, show
+from pad_theme import configure_theme, palette, themed
 from ui_help import help_icon
+
+
+def _bridge_waiting(state):
+    return (state.phase == 'running' and state.active == 'ds5bridgelight'
+            and state.message == BRIDGE_WAITING)
+
+
+def input_summary(process, auto, key, hint, channels, opened):
+    """Identify the evidence for a request separately from the opened stream."""
+    if process and key is None:
+        return bridge_text('실행 중인 게임을 선택하세요.', 'Choose a running game.')
+    if not channels:
+        if process and hint is not None:
+            return bridge_text('게임을 다시 선택하세요.', 'Select the game again.')
+        if hint is not None:
+            return bridge_text('장치 형식 미확인 · 입력 장치를 확인하세요.', 'Format unavailable · Check the input device.')
+        return bridge_text('입력 형식 확인 중…', 'Checking input format…')
+    label = {2: bridge_text('2채널', 'Stereo'), 6: '5.1', 8: '7.1'}.get(channels, f'{channels}ch')
+    name = opened[0] if opened else (hint.name if hint else '')
+    if process:
+        source = bridge_text('직접 지정', 'Manual')
+        if auto:
+            source = {
+                'session': bridge_text('게임 오디오 세션', 'Game audio session'),
+                'game_device': bridge_text('게임 재생 장치', 'Game playback device'),
+                'default': bridge_text('Windows 기본 장치 기준', 'Windows default format'),
+                'fallback': bridge_text('정보 미확인', 'Format unknown'),
+            }.get(hint.reason if hint else '', bridge_text('자동', 'Automatic'))
+        label += bridge_text(' 캡처 중', ' capture') if opened else bridge_text(' 요청', ' requested')
+        name = hint.name if auto and hint else ''
+    elif opened:
+        source = bridge_text('캡처 중', 'Capturing')
+    else:
+        source = bridge_text('Windows 기본', 'Windows default') if auto else bridge_text('직접 지정', 'Manual')
+        if key and not name:
+            name = (key[1] or '').removesuffix(' [Loopback]')
+        if channels == 8 and hint and hint.mask != 0x63f:
+            label = bridge_text('8ch · 지원 배치 미확인', '8ch · Layout unverified')
+    return ' · '.join(part for part in (source, label, name) if part)
 
 
 class UnifiedApp(App):
@@ -47,8 +93,12 @@ class UnifiedApp(App):
         self._poll_id = None
         self._status_key = None
         self._auto_tasks = auto_tasks
+        self._audio_preview = AudioPreview(detect_audio if enumerate_devices and auto_tasks else None)
+        self._opened_input = self._request_info = None
         directory = Path(settings_dir) if settings_dir is not None else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'DS5Light'
         legacy = None if settings_dir is not None else directory.parent / 'XInputLight' / 'settings.json'
+        self.ui_path = directory / 'ui.json' if settings_dir is not None else None
+        self.dark_mode = tk.BooleanVar(master=root, value=load_dark_mode(self.ui_path))
         self.output_store = UnifiedSettingsStore(directory / 'unified_settings.json', legacy)
         self.fault_writer = FaultWriter(directory)
         self.xinput_log = XInputDiagnostics(directory, app='Pad5Light')
@@ -58,7 +108,7 @@ class UnifiedApp(App):
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.5 · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
+        root.title('Pad5Light 1.4.6 · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
         self.start_button.pack_forget()
         self.stop_button.pack_forget()
         self.studio_window.device.configure(width=23)
@@ -68,8 +118,18 @@ class UnifiedApp(App):
             diagnostics=self.xinput_log, export_valid=lambda: not self.closing and not self._close_requested)
         self.xinput_panel.restore(self.output_store.value['xinput'])
         self.tabs.add(self.xinput_panel, text='XInput 출력 설정')
-        self.bridge_panel = BridgeSettingsPanel(self.tabs, on_change=self.schedule_session)
+        self.bridge_scan = None
+        self._bridge_auto = BridgeAutoScan()
+        self._bridge_launch = self._bridge_failure = self._bridge_prompt = None
+        self.bridge_panel = BridgeSettingsPanel(self.tabs, on_change=self.schedule_session,
+                                                on_refresh=self.refresh_bridge if enumerate_devices and auto_tasks else None,
+                                                companion=self.output_store.value['bridge_companion'],
+                                                companion_output=self.output_store.value.get('bridge_companion_output'),
+                                                companion_targets=self.output_store.value.get('bridge_companion_targets'),
+                                                on_mode_change=self._change_bridge_mode,
+                                                gain_boost=self.output_store.value.get('bridge_gain_boost', True))
         self.bridge_panel.restore(self.output_store.value['bridge'])
+        self.bridge_panel.bind('<Destroy>', lambda _: self._bridge_auto.reset(), add='+')
         self.bridge_panel.set_output_devices(self.ds)
         self.tabs.add(self.bridge_panel, text='Bridge 출력 설정')
         self.hid_panels = {}
@@ -83,15 +143,15 @@ class UnifiedApp(App):
             self.hid_panels[mode] = panel
         self.output_panels = {'xinputlight': self.xinput_panel, 'ds5bridgelight': self.bridge_panel,
                               **self.hid_panels}
-        self.quick_card = tk.Frame(self.studio_card.master, bg=CARD, padx=17, pady=13,
-                                   highlightthickness=1, highlightbackground=BORDER)
+        self.quick_card = themed(tk.Frame(self.studio_card.master, padx=17, pady=13, highlightthickness=1),
+                                 bg='card', highlightbackground='border')
         self.quick_left = left = ttk.Frame(self.quick_card)
         left.pack(side='left', fill='both', expand=True)
         self.plot = CurvePlot(self.quick_card)
         title = ttk.Frame(left)
         title.pack(fill='x')
         ttk.Label(title, text='출력 강도', style='Heading.TLabel').pack(side='left')
-        help_icon(title, 'Gain은 전체 배율이며 Intensity는 오디오햅틱의 감도입니다. 두 값은 PC 억제와 독립적입니다. 각 출력에 저장되며 현재 실행 중인 모드에서 바로 조절할 수 있습니다.')
+        help_icon(title, self._strength_help)
         self.quick_values, self.quick_scales, self.quick_labels = {}, {}, {}
         for key, title, lo, hi in (('haptics_gain', '햅틱 전체 강도 (Gain)', 1, 2),
                                     ('intensity', '오디오햅틱 감도 (Intensity)', 0, 200)):
@@ -159,7 +219,10 @@ class UnifiedApp(App):
         elif self.output_store.migrated:
             self.status.set('이전 출력별 설정 복원 · 공통 오디오 설정은 기존 DS5Light 값을 유지합니다. 원본을 보존합니다.')
         self._show_route()
+        if self.bridge_panel.on_refresh:
+            self.refresh_bridge()
         state = self.coordinator.snapshot()
+        self._poll_audio(state)
         self._status_key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending, '')
         root.bind('<Escape>', lambda _e: self.stop())
         # Keep a shorter initial window; the existing viewport scrolls the
@@ -168,6 +231,94 @@ class UnifiedApp(App):
         fit(root, 1120, 840)
         if auto_tasks:
             self._poll_id = root.after(50, self.poll_output)
+
+    def _audio_key(self):
+        if self.scope.get() == 'device':
+            return ('device', None if self.source.get() == AUTO else self.source.get(), None, None)
+        pid = self.game_map.get(self.game.get())
+        selected, identity = getattr(self, 'selected_process', (None, None))
+        if not pid or pid != selected or not identity:
+            return None
+        return ('process', None, pid, identity)
+
+    def bind_game(self):
+        identity = super().bind_game()
+        self._audio_preview.invalidate()
+        return identity
+
+    def toggle_channels(self):
+        if not self.channel_card.winfo_manager():
+            self._audio_preview.invalidate()
+        super().toggle_channels()
+
+    def open_connection(self):
+        if not self.connection or not self.connection.winfo_exists():
+            self._audio_preview.invalidate()
+        super().open_connection()
+
+    def _poll_audio(self, state):
+        self._opened_input = self._request_info = None
+        idle = (not self._close_requested and not self.closing and not state.owner_mode
+                and state.phase in ('stopped', 'error') and not state.cleanup_pending)
+        if state.phase == 'running':
+            self._opened_input, self._request_info = self.coordinator.capture_info(state.active, state.generation)
+        manual = self.scope.get() == 'process' and self.channel.get() != AUTO
+        self._audio_preview.poll(self._audio_key() if idle and not manual else None)
+
+    def _input_hint(self):
+        if self._request_info is not None:
+            return self._request_info
+        if self._audio_preview.key == self._audio_key():
+            return self._audio_preview.result
+        return None
+
+    def capture_channels(self):
+        if self._opened_input:
+            return self._opened_input[1]
+        if self.scope.get() == 'process' and self.channel.get() != AUTO:
+            return CHANNELS[self.channel.get()]
+        hint = self._input_hint()
+        if hint is not None:
+            return hint.channels
+        if self.scope.get() == 'device' and self._audio_preview.detector is None:
+            return super().capture_channels()
+        return None
+
+    def _render_audio_controls(self):
+        super()._render_audio_controls()
+        ch = self.capture_channels()
+        process = self.scope.get() == 'process'
+        auto = self.channel.get() == AUTO if process else self.source.get() == AUTO
+        key = self._audio_key()
+        hint = self._input_hint()
+        current = (process, auto, key, hint, ch, self._opened_input)
+        if current == getattr(self, '_summary_key', None):
+            return
+        self._summary_key = current
+        text = input_summary(process, auto, key, hint, ch, self._opened_input)
+        if self.input_summary.get() != text:
+            self.input_summary.set(text)
+
+    def change_theme(self):
+        # Repaint cached views without a route refresh, a rescan or a session save.
+        dark = self.dark_mode.get()
+        configure_theme(self.root, dark)
+        for switch in (self.layout.theme_switch, self.filter_switch, *self.mix_switches):
+            switch.draw()
+        self.plot.draw()
+        self.layout.draw_xbox()
+        self.pad_battery.redraw()
+        colors = palette(self.root)
+        self.battery_icon.configure(bg=colors.card)
+        self.battery_icon.colors = (colors.card, colors.muted, colors.accent)
+        self.battery_icon.draw(self.battery_icon.previous)
+        self.remap_panel.apply_theme()
+        try:
+            save_dark_mode(dark, self.ui_path)
+        except (OSError, ValueError) as exc:
+            warning = ('이번 실행에만 테마를 적용했습니다. 화면 설정을 저장할 수 없습니다.'
+                       if LANGUAGE == 'ko' else 'Theme applied for this session only. Could not save display settings.')
+            messagebox.showwarning(tr('저장 실패'), f'{warning}\n{exc}', parent=self.root)
 
     def output_management_reason(self, *, readonly=False):
         if not self._integrated_ready:
@@ -273,6 +424,15 @@ class UnifiedApp(App):
             var.set(self._accepted_curves[mode])
             self.status.set('강도 곡선 지수는 0.25~4.0입니다. 이전 값을 유지합니다.')
 
+    def _strength_help(self):
+        if self.coordinator.snapshot().selected == 'ds5bridgelight':
+            boost = '켜짐' if self.bridge_panel.gain_boost.get() else '꺼짐'
+            return ('Gain은 PC 출력 강도, Intensity는 오디오햅틱 감도입니다. 실행 중에도 조절할 수 있습니다.\n\n'
+                    f'Gain 130% 초과 보강 · {boost}\nMix에서 Native 기여도가 0%일 때만 적용됩니다. '
+                    'Studio 강도 곡선을 그대로 쓰려면 정지 후 Bridge 출력 설정에서 보강을 끄세요. '
+                    '동글 자체 강도는 100%로 유지하세요.')
+        return 'Gain은 전체 배율이며 Intensity는 오디오햅틱의 감도입니다. 두 값은 PC 억제와 독립적입니다. 각 출력에 저장되며 현재 실행 중인 모드에서 바로 조절할 수 있습니다.'
+
     def _quick_changed(self, key, value):
         if not self._integrated_ready:
             return
@@ -342,16 +502,31 @@ class UnifiedApp(App):
 
     def select_output(self, _event=None):
         mode = next(key for key, text in LABELS.items() if text == self.output_choice.get())
-        if mode != self.coordinator.snapshot().selected:
+        state = self.coordinator.snapshot()
+        if mode != state.selected:
+            if getattr(self.bridge_panel, 'on_refresh', None):
+                self._bridge_auto.reset()
             self.intent_generation += 1  # invalidate pending remap audio resume
             self.device_read_after_stop = False
             self.studio_window.cancel_pending()
             self.bridge_panel.reset_manual_confirmation()
+            if (mode == 'ds5bridgelight' and state.owner_mode != mode
+                    and getattr(self.bridge_panel, 'on_refresh', None)):
+                # Cleanup can defer the scan below. Never display the old
+                # selection's approval as current once that barrier retires.
+                self.bridge_panel.block_start(bridge_text(
+                    '정리가 끝난 뒤 Bridge 출력 설정에서 다시 찾기를 누르세요.',
+                    'After cleanup, rescan in Bridge output settings.'))
             self.coordinator.select(mode)
             # The legacy render cache has no output-route key. Refresh its
             # summary and control states when returning to the Studio route.
             self.last_render = None
         self._show_route()
+        if getattr(self.bridge_panel, 'on_refresh', None):
+            if mode == 'ds5bridgelight':
+                self.refresh_bridge()
+            elif self.bridge_scan:
+                self.bridge_scan.cancelled.set()
         self.schedule_session()
 
     def show_output_guide(self):
@@ -380,13 +555,125 @@ class UnifiedApp(App):
         self.rumble_window.win.lift()
 
     def hid_discovery_pending(self):
-        return any(panel.refreshing for panel in self.hid_panels.values())
+        return (self.bridge_scan is not None and self.bridge_scan.thread is not None
+                or any(panel.refreshing for panel in self.hid_panels.values()))
 
     def hid_discovery_error(self):
+        if self.bridge_scan is not None and self.bridge_scan.thread is None and self.bridge_scan.cleanup_error:
+            return 'Bridge 조회 정리 미완료 · ' + self.bridge_scan.cleanup_error
         for mode, panel in self.hid_panels.items():
             if panel.cleanup_error:
                 return f'{LABELS[mode]} 장치 조회 핸들 정리 미완료 · {panel.cleanup_error}'
         return ''
+
+    def _change_bridge_mode(self, companion):
+        state = self.coordinator.snapshot()
+        if (state.selected != 'ds5bridgelight' or state.owner_mode is not None
+                or state.phase not in ('stopped', 'error') or state.cleanup_pending
+                or self._quick_locked(state) or self.output_store.error):
+            return
+        self._bridge_auto.reset()
+        self.bridge_panel.change_mode(companion)
+        if self.bridge_panel.on_refresh:
+            self.refresh_bridge()
+        self._render_transport()
+
+    def refresh_bridge(self, selected=None, *, automatic=False):
+        state = self.coordinator.snapshot()
+        if (state.selected != 'ds5bridgelight' or state.owner_mode == 'ds5bridgelight'
+                or state.phase in ('starting', 'stopping', 'cleanup_failed')
+                or self.closing or self._close_requested or self.resources.pending or self.resources.error
+                or self.hid_discovery_pending() or self.hid_discovery_error() or self.output_store.error):
+            return
+        if automatic:
+            self._bridge_auto.pause()
+        else:
+            self._bridge_auto.reset()
+        self._bridge_automatic = automatic
+        saved = self.bridge_panel.begin_scan(selected)
+        self._bridge_epoch = self.bridge_panel.scan_epoch
+        self._bridge_manual = self.bridge_panel.pending_choice is not None
+        if self.bridge_panel.companion:
+            targets = None if self._bridge_manual else self.bridge_panel.companion_targets
+            job = BridgeDiscovery(companion=True, mode_targets=targets)
+        else:
+            job = BridgeDiscovery()
+        self._bridge_capture = self._bridge_input()
+        try:
+            job.begin(saved, self._bridge_capture)
+        except Exception as exc:
+            job.error = str(exc)
+            self.bridge_panel.show_scan(job)
+            self.output_hint.configure(text=self.bridge_panel.status.get())
+            self._render_transport()
+            return
+        self.bridge_scan = job
+        self.output_hint.configure(text='Bridge 장치와 출력 상태 확인 중')
+        self._render_transport()
+
+    def _bridge_input(self):
+        if self.scope.get() == 'process':
+            return None
+        return '' if self.source.get() == AUTO else self.source.get()
+
+    def _poll_bridge_scan(self):
+        job = self.bridge_scan
+        if job is None or job.thread is None or job.thread.is_alive():
+            return
+        job.thread.join()
+        job.thread = None
+        if job.cleanup_error:
+            job.cancelled.set()
+            return  # Keep both owners for explicit Stop/Close retry.
+        self.bridge_scan = None
+        if self._bridge_epoch != self.bridge_panel.scan_epoch:
+            return  # A new selection or restored slot superseded this scan.
+        if job.cancelled.is_set() or self._close_requested:
+            self.bridge_panel.block_start('조회 취소 · Bridge 출력 설정에서 다시 찾기를 누르세요.')
+        elif self.coordinator.snapshot().selected == 'ds5bridgelight':
+            if self._bridge_capture != self._bridge_input():
+                # load_slot restores the output before applying scope/source.
+                self.refresh_bridge()
+            else:
+                self.bridge_panel.show_scan(job, self._bridge_manual)
+                if self.bridge_panel.companion:
+                    self._bridge_auto.scanned(job, manual=self._bridge_manual, automatic=self._bridge_automatic)
+                if (self.bridge_panel.inspection is not None and self._bridge_failure is not None
+                        and self.coordinator.acknowledge_error(self._bridge_failure)):
+                    self._bridge_failure = None
+        if self.bridge_scan is None and self.coordinator.snapshot().selected == 'ds5bridgelight':
+            self.output_hint.configure(text=self.bridge_panel.status.get() +
+                                       bridge_text('\nBridge 출력 설정에서 확인하세요. 게임 진동·미러·테스트는 꺼 두세요.',
+                                                   '\nCheck Bridge output settings. Disable game rumble, mirrors and tests.'))
+        self.last_render = None
+
+    def _poll_bridge_presence(self, state):
+        panel = self.bridge_panel
+        if (state.selected != 'ds5bridgelight' or not panel.on_refresh or not panel.companion
+                or self.closing or self._close_requested or self.output_store.error):
+            self._bridge_auto.reset()
+            return
+        if (state.phase not in ('stopped', 'error') or state.owner_mode is not None
+                or state.active is not None or state.cleanup_pending or self.resources.pending
+                or self.resources.error or self.bridge_scan is not None
+                or self.hid_discovery_pending() or self.hid_discovery_error()):
+            self._bridge_auto.pause()
+            return
+        action = self._bridge_auto.poll()
+        if action == 'rescan':
+            self.refresh_bridge(automatic=True)
+        elif action:
+            self._bridge_prompt = None
+            panel.set_output_devices([])
+            panel.block_start(bridge_text(
+                'Bridge 연결 변경 · 새 출력 자동 검색 대기 중입니다. 패드 연결을 확인하세요.',
+                'Bridge connection changed. Waiting to scan for the new output. Check the controller.'
+            ) if action == 'changed' else bridge_text(
+                'Bridge 연결 감지 실패 · 연결을 확인하고 다시 찾기를 누르세요.',
+                'Bridge detection failed. Check the connection and rescan.'))
+            self.output_hint.configure(text=panel.status.get())
+            self._render_transport()
+            self.last_render = None
 
     def refresh_hid_targets(self, mode):
         state = self.coordinator.snapshot()
@@ -418,7 +705,7 @@ class UnifiedApp(App):
         else:
             self.curve_row.pack_forget()
             self.plot.pack_forget()
-            self.output_hint.configure(text='Bridge는 4채널 · 48 kHz 출력 장치를 직접 선택하고 시작할 때마다 raw 설정을 확인하세요.\n\n현재 장치와 형식이 맞지 않으면 시작을 차단합니다.')
+            self.output_hint.configure(text='Bridge 출력 설정에서 장치를 확인하세요.\n저장된 대상이 없으면 한 대만 자동 선택합니다.\n게임 진동·미러·테스트는 꺼 두세요.')
             self.output_hint.pack(side='right',padx=(18,0))
         if selected in HID_MODES:
             self.hid_settings_button.pack(anchor='w', pady=(8, 0))
@@ -462,7 +749,7 @@ class UnifiedApp(App):
         if self._close_requested:
             self.cancel_close()
         else:
-            self.start()
+            self.start(bridge_confirmation=self._bridge_prompt)
 
     def render_connection(self):
         super().render_connection()
@@ -483,16 +770,41 @@ class UnifiedApp(App):
         discovery_pending = self.hid_discovery_pending()
         transition = (state.phase in ('starting', 'stopping', 'cleanup_failed')
                       or self.resources.pending or bool(self.resources.error) or bool(discovery_error))
+        bridge = state.selected == 'ds5bridgelight'
+        prompt = None
         if self._close_requested and not self.closing:
             show(self.start_button, text='종료 취소', state='normal')
         else:
             disabled = self.closing or transition or self.games_busy or discovery_pending or state.active == state.selected
-            show(self.start_button, text='선택 방식으로 전환' if state.active and state.active != state.selected else '시작',
-                                        state='disabled' if disabled else 'normal')
+            switching = state.active and state.active != state.selected
+            action = '선택 방식으로 전환' if switching else '시작'
+            if bridge and self.bridge_panel.on_refresh:
+                if self.bridge_panel.inspection is None or self.bridge_panel.scan_error:
+                    disabled = True
+                elif not disabled and self.bridge_panel.confirmation_text():
+                    prompt = self.bridge_panel.inspection
+                    action = (bridge_text('확인 후 전환', 'Confirm & switch') if switching else
+                              bridge_text('확인 후 시작', 'Confirm & start'))
+            show(self.start_button, text=action, state='disabled' if disabled else 'normal')
+        if prompt is not None:
+            # Bind a fresh action to this display of the exact scan. Never
+            # reuse a button action across a rescan, Stop, or another start.
+            if self._bridge_prompt is None or self._bridge_prompt[0] is not prompt:
+                self._bridge_prompt = (prompt,)
+            show(self.bridge_notice, text=self.bridge_panel.confirmation_text())
+            if not self.bridge_notice.winfo_manager():
+                self.bridge_notice.grid(row=4, column=0, columnspan=2, sticky='ew', pady=(0, 5))
+        else:
+            self._bridge_prompt = None
+            if self.bridge_notice.winfo_manager():
+                self.bridge_notice.grid_remove()
         show(self.stop_button, state='normal', text='정리 재시도' if state.cleanup_pending or self.resources.error or discovery_error else '전체 정지')
         show(self.output_choice, state='disabled' if self._close_requested or state.phase in ('starting', 'stopping') else 'readonly')
         active = LABELS.get(state.active, '없음')
-        actual = f'활성 출력: {active} · {PHASES[state.phase]}'
+        if state.active == 'ds5bridgelight' and self.bridge_panel.companion:
+            active += bridge_text(' · Companion 병용', ' · With Companion')
+        phase = tr(BRIDGE_WAITING) if _bridge_waiting(state) else PHASES[state.phase]
+        actual = f'활성 출력: {active} · {phase}'
         if state.phase == 'cleanup_failed' and state.owner_mode in HID_MODES:
             actual = f'{LABELS[state.owner_mode]} 정리 미완료 · 원래 패드의 연결을 확인한 뒤 정리 재시도를 누르세요.'
         if state.selected in HID_MODES and state.phase == 'error' and state.error:
@@ -509,9 +821,9 @@ class UnifiedApp(App):
         if self.resources.error:
             actual = '활성 출력: 없음 · DS5 보조 출력 정리 미완료'
         elif discovery_error:
-            actual = '활성 출력: 없음 · 패드 조회 핸들 정리 미완료'
+            actual = f'활성 출력: {active} · 패드 조회 핸들 정리 미완료'
         elif discovery_pending:
-            actual = '활성 출력: 없음 · 패드 조회 작업 중'
+            actual = f'활성 출력: {active} · 패드 조회 작업 중'
         if self.actual.get()!=actual:
             self.actual.set(actual)
         if external_owner(state) or not ROUTES[state.selected].studio_device:
@@ -519,14 +831,19 @@ class UnifiedApp(App):
             # DS5 engine only. Neither describes a Bridge/XInput output owner.
             show(self.connection_summary,
                 text=f'선택 출력: {LABELS[state.selected]} · 활성 출력: {active}')
-        show(self.badge, text=PHASES[state.phase], foreground=ACCENT if state.active else MUTED)
+        colors = palette(self.badge)
+        show(self.badge, text=phase, foreground=colors.accent if state.active else colors.muted)
         locked = external_owner(state) or transition
         curve_live = state.active == state.selected and not self._quick_locked(state)
         self.xinput_panel.set_locked(locked or self._close_requested or discovery_pending,
                                      curve_live=curve_live and state.selected == 'xinputlight')
         if state.owner_mode == 'ds5light':
             self.xinput_panel.curve_spin.configure(state='disabled')
-        self.bridge_panel.set_locked(locked)
+        self.bridge_panel.set_locked(locked or discovery_pending or self._close_requested,
+                                     mode_locked=state.owner_mode is not None or bool(self.output_store.error))
+        if self.bridge_scan is not None:
+            show(self.game, state='disabled')
+            show(self.load_button, state='disabled')
         for mode, panel in self.hid_panels.items():
             panel.set_locked(locked or state.owner_mode is not None or self._close_requested or discovery_pending,
                              curve_live=curve_live and state.selected == mode)
@@ -555,12 +872,12 @@ class UnifiedApp(App):
         show(self.flow, text=ROUTES[state.selected].flow)
         self.layout.sync(state,blocked)
 
-    def _launch_settings(self, mode):
+    def _launch_settings(self, mode, *, bridge_confirmation=None):
         if mode not in ROUTES:
             raise ValueError('Unknown output mode: ' + str(mode))
         if mode == 'ds5bridgelight':
             target = getattr(self.bridge_panel, 'launch_target', None)
-            expected_output, manual_raw_confirmed = target() if target is not None else (None, False)
+            expected_output, manual_raw_confirmed = target(bridge_confirmation) if target is not None else (None, False)
         # An unavailable product adapter rejects on the coordinator/worker only
         # after old ownership is cleaned up. Do not enumerate an input for it.
         coordinator = getattr(self, 'coordinator', None)
@@ -573,6 +890,8 @@ class UnifiedApp(App):
             selected, expected = getattr(self, 'selected_process', (None, None))
             if not pid or selected != pid or expected is None or process_identity(pid) != expected:
                 raise ValueError('게임을 실행하고 목록을 새로고침한 뒤 실제 게임 exe를 다시 선택하세요.')
+        # Auto is a persistent choice. Recheck on the session worker at Start.
+        channels = (CHANNELS.get(self.channel.get()) or self.capture_channels() or 2) if pid else 2
         if mode == 'ds5light':
             if self.destination.get() not in self.outputs or self.scope.get() == 'device' and self.source.get() not in self.inputs:
                 raise ValueError('연결 설정에서 입출력 장치를 선택하세요.')
@@ -580,7 +899,7 @@ class UnifiedApp(App):
             i = panel.device.current()
             return dict(input_name=None if self.source.get() == AUTO else self.source.get(),
                         output_name=None if self.destination.get() == AUTO else self.destination.get(),
-                        controls=deepcopy(self.controls), process_pid=pid, process_channels=CHANNELS[self.channel.get()],
+                        controls=deepcopy(self.controls), process_pid=pid, process_channels=channels,
                         studio_path=panel.paths[i] if 0 <= i < len(panel.paths) else None, expected_process=expected)
         from xinput_capture import CaptureConfig, process_capture_supported
         from xinput_pipeline import validate_controls
@@ -590,7 +909,7 @@ class UnifiedApp(App):
             if not process_capture_supported():
                 raise ValueError('게임별 캡처는 Windows에서만 사용할 수 있습니다.')
             capture = CaptureConfig(mode='process', process_pid=pid, expected_process=expected,
-                                    process_channels=CHANNELS[self.channel.get()], **common)
+                                    process_channels=channels, **common)
         elif mode == 'ds5bridgelight' or mode in HID_MODES:
             # These owners resolve the explicit name/default on their workers.
             # Even enumeration creates and closes PortAudio resources and must
@@ -613,8 +932,12 @@ class UnifiedApp(App):
                         capture_name=None if pid or self.source.get() == AUTO else self.source.get())
         if mode == 'ds5bridgelight':
             studio, contract = self.bridge_panel.settings()
+            companion = getattr(self.bridge_panel, 'companion', False)
             return dict(capture=capture, controls=deepcopy(self.controls), studio=studio,
                         expected_output=expected_output, manual_raw_confirmed=manual_raw_confirmed,
+                        companion=companion, companion_confirmed=companion and bridge_confirmation is self.bridge_panel.inspection,
+                        bridge_inspection=getattr(self.bridge_panel, 'inspection', None),
+                        gain_boost=self.bridge_panel.gain_boost.get(),
                         capture_name=None if pid or self.source.get() == AUTO else self.source.get(),
                         input_timeout=contract['input_timeout_ms'] / 1000,
                         max_packet_frames=contract['max_packet_frames'],
@@ -623,7 +946,7 @@ class UnifiedApp(App):
         studio, motors, slot = self.xinput_panel.settings()
         return dict(capture=capture, controls=deepcopy(self.controls), studio=studio, motors=motors, slot=slot)
 
-    def start(self):
+    def start(self, *, bridge_confirmation=None):
         if not self._integrated_ready or self._close_requested or self.closing:
             return
         if self.games_busy:
@@ -641,10 +964,24 @@ class UnifiedApp(App):
             return
         if state.active == state.selected:
             return
+        bridge = state.selected == 'ds5bridgelight' and self.bridge_panel.on_refresh
+        if bridge:
+            panel = self.bridge_panel
+            if panel.scan_error or panel.inspection is None:
+                self.status.set(panel.scan_error or 'Bridge 출력 설정에서 다시 찾기를 누르세요.')
+                return False
+            if panel.confirmation_text():
+                if (bridge_confirmation is None or bridge_confirmation is not self._bridge_prompt
+                        or bridge_confirmation[0] is not panel.inspection):
+                    self.status.set(panel.confirmation_text())
+                    return False
+                self._bridge_prompt = None
+                bridge_confirmation = panel.inspection
         self.device_read_after_stop = False
         try:
             # Snapshot/validate on Tk thread; adapters do all capture/DSP/I/O.
-            settings = self._launch_settings(state.selected)
+            settings = (self._launch_settings(state.selected, bridge_confirmation=bridge_confirmation)
+                        if bridge else self._launch_settings(state.selected))
             if self.save_session() is False:
                 # An explicit switch has failed, so retire the previous owner
                 # through the same barrier as target-validation failures. A
@@ -654,12 +991,24 @@ class UnifiedApp(App):
             self.resources.begin(stop_xbox=stop_auxiliary_for_transition(state))
             if self.resources.error:
                 raise RuntimeError(self.resources.error)
-            accepted = self.coordinator.switch(state.selected, settings)
+            self._bridge_auto.pause()
+            request = None
+            detector = self._audio_preview.detector
+            if detector is not None and settings:
+                if self.scope.get() == 'process' and self.channel.get() == AUTO:
+                    request = GameChannelRequest(detector, *self.selected_process)
+                elif self.scope.get() == 'device' and state.selected != 'ds5bridgelight' and self.source.get() == AUTO:
+                    request = DefaultDeviceRequest(detector)
+            accepted = self.coordinator.switch(state.selected, settings, channel_request=request)
             if accepted:
+                self._bridge_launch = self.coordinator.snapshot().generation if bridge else None
+                self._bridge_failure = None
                 self._status_key = None
                 self.engine = self.coordinator.ds5_engine
         except Exception as exc:
             self.coordinator.set_start_barrier(False, str(exc))
+            if bridge:
+                self._bridge_launch = self.coordinator.snapshot().generation
             self.status.set('시작/전환 실패: ' + str(exc))
         self.poll_output(schedule=False)
         return locals().get('accepted', False)
@@ -687,8 +1036,25 @@ class UnifiedApp(App):
             return super().stop()
         self.intent_generation += 1
         self.device_read_after_stop = False
+        self._bridge_prompt = None
+        self._bridge_auto.cancel_pending()
+        previous = self.coordinator.snapshot().generation
         self.coordinator.stop()
-        self._retire_curve_press(self.coordinator.snapshot())
+        stopped = self.coordinator.snapshot()
+        if getattr(self, '_bridge_launch', None) == previous:
+            self._bridge_launch = stopped.generation
+        if getattr(self, '_bridge_failure', None) == previous:
+            self._bridge_failure = stopped.generation
+        self._retire_curve_press(stopped)
+        self.bridge_panel.reset_manual_confirmation()
+        job = self.bridge_scan
+        if job:
+            job.cancelled.set()
+            if job.cleanup_error and job.thread is None:
+                try:
+                    job.begin(None, None, cleanup_only=True)
+                except Exception as exc:
+                    job.cleanup_error = str(exc)
         if self._close_requested and not self.closing:
             shutdown_phase(self, 'output_stop_requested')
         for panel in self.hid_panels.values():
@@ -710,21 +1076,32 @@ class UnifiedApp(App):
         if schedule:
             self._poll_id = None
         try:
+            self._poll_bridge_scan()
             for panel in self.hid_panels.values():
                 panel.poll_refresh()
             if self.resources.pending:
                 ready, error = self.resources.poll()
                 self.coordinator.set_start_barrier(ready, error)
             state = self.coordinator.poll()
+            if (self._bridge_launch is not None and state.generation == self._bridge_launch
+                    and state.error and state.phase in ('error', 'cleanup_failed', 'stopping', 'stopped')):
+                self._bridge_failure, self._bridge_launch = state.generation, None
+                self.bridge_panel.block_start(state.error.splitlines()[0] + bridge_text(
+                    ' · 다시 찾기로 재확인하세요.', ' · Rescan before starting again.'))
+                if state.selected == 'ds5bridgelight':
+                    self.output_hint.configure(text=self.bridge_panel.status.get())
+            self._poll_bridge_presence(state)
             writing_fault = self.fault_writer.poll(self._close_requested)
             if self.fault_writer.error:
                 self.status.set('최근 진동 오류 기록을 저장할 수 없습니다. 저장 폴더를 확인하세요.')
             self.engine = self.coordinator.ds5_engine
+            self._poll_audio(state)
             self.stopping = state.phase == 'stopping'
             discovery_error = self.hid_discovery_error()
             key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending, discovery_error)
             if key != self._status_key:
-                self.status.set(self.resources.error or discovery_error or state.error or ('DS5 보조 출력·장치 작업 종료를 확인하고 있습니다.' if self.resources.pending else state.message))
+                message = tr('오디오 입력 대기 · 재생 시 자동 처리') if _bridge_waiting(state) else state.message
+                self.status.set(self.resources.error or discovery_error or state.error or ('DS5 보조 출력·장치 작업 종료를 확인하고 있습니다.' if self.resources.pending else message))
                 self._status_key = key
                 self.last_render = None
             self.render()
@@ -759,6 +1136,8 @@ class UnifiedApp(App):
                 exporter = self.xinput_panel.incident_export
                 if exporter.thread is not None and exporter.thread.is_alive():
                     wait.append('xinput_log_export')
+                if self._audio_preview.worker is not None:
+                    wait.append('audio_format')
                 if self.games_worker is not None and self.games_worker.is_alive():
                     wait.append('game_list')
                     self.status.set('전체 정지 요청됨 · 게임 목록 조회 작업의 종료를 기다립니다.')
@@ -868,6 +1247,14 @@ class UnifiedApp(App):
             # Preserve extension fields not represented by the controls.
             document['xinput'].update(self.xinput_panel.document())
             document['bridge'].update(self.bridge_panel.document())
+            document['bridge_companion'] = self.bridge_panel.companion
+            if self.bridge_panel.companion_output is not None:
+                document['bridge_companion_output'] = deepcopy(self.bridge_panel.companion_output)
+            if self.bridge_panel.companion_targets:
+                document['bridge_companion_targets'] = deepcopy(self.bridge_panel.companion_targets)
+            boost = self.bridge_panel.gain_boost.get()
+            if boost != document.get('bridge_gain_boost', True):
+                document['bridge_gain_boost'] = boost
             for mode, panel in self.hid_panels.items():
                 document[mode].update(panel.document())
             self.output_store.save(document)
@@ -922,7 +1309,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.5 · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.6 · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')

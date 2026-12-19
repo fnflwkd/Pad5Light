@@ -57,10 +57,10 @@ Local state_mgr.cpp applies the override when constructing an output packet; mai
 Same local Studio config.cpp snapshot, validate_config_body: haptics_gain below 1.0, above 2.0 or NaN resets to 1.0. The native protocol remains 1–2; only UI presentation changes to 100–200%. No unsupported 300% write or firmware edit. Studio activation and strength write methods, DSP, audio routing and PC preset schema are unchanged. Battery icon uses existing sample data with no new HID polling. Real trigger force and audio performance were not retested for this UI change.
 
 
-2026-10-28 local handoff additions: windows_audio.py and windows_device_identity.py adapt the read-only Windows query modules in the user-provided handoff reference/analysis/modified snapshot. Loopback metadata matching, unknown-state merging and stale path caching were corrected. stereo_duplicate.py adapts reference/analysis/optimization4/duplication/candidate.py; channel_mix.py selectively applies the conservative mixer candidate while retaining the new 7.1 route. The original bridge, DSP, notices, assets and default Studio profiles remain preserved. See the return package for input provenance and exact hashes.
+2026-10-28 modifications to the Windows audio and device identity adapters. Loopback metadata matching, unknown-state merging and stale path caching were corrected. stereo_duplicate.py adapts the stereo duplication algorithm and channel_mix.py selectively applies the conservative mixer candidate while retaining the new 7.1 route. The original bridge, DSP, notices, assets and default Studio profiles remain preserved.
 
 ### 2026-10-31 source cross-check
-Protocol and API references are recorded in reports/UPSTREAM_REVIEW_KO.md: Studio commit 0a91c07512a1f8a18cdb1990f00712a5a26680a5, SDL PS5 input parsing, hidapi documentation, and Microsoft ApplicationLoopback/INPUT/SendInput. This review added no copied third-party implementation or runtime dependency; it corrected preservation of a confirmed AH OFF during a profile metadata race. Existing third-party notices remain unchanged.
+Protocol and API references include Studio commit 0a91c07512a1f8a18cdb1990f00712a5a26680a5, SDL PS5 input parsing, hidapi documentation, and Microsoft ApplicationLoopback/INPUT/SendInput. This review added no copied third-party implementation or runtime dependency; it corrected preservation of a confirmed AH OFF during a profile metadata race. Existing third-party notices remain unchanged.
 
 ### 2026-11-13 Studio macro editor
 remapping.py and remap_ui.py are locally written implementations based on the Studio wire format documented in src/cmd.cpp, src/input_buttons.h and ds5-config-portal.html at the same pinned commit above: https://github.com/artzox/DS5Dongle-Studio/tree/0a91c07512a1f8a18cdb1990f00712a5a26680a5 . No Flydigi, DS4Windows or JoyShockMapper implementation or artwork was copied. Static Tk controller outline is locally authored. Existing third-party notices remain in force. Protocol and product limits: REMAPPING_KO.md.
@@ -70,7 +70,7 @@ The remapping controller is now an AI-generated illustration made with the built
 
 ## Remapping UI6 protocol review (2026-11-14)
 
-Studio macro.h/macro.cpp at commit `0a91c07512a1f8a18cdb1990f00712a5a26680a5` were consulted for native swipe encoding and supported playback flags. No upstream implementation was copied. Details and links: `reports/REMAPPING_UI6_REVIEW_KO.md`. DS4Windows ProfileEditor was consulted for interaction ideas; no driver or source was bundled.
+Studio macro.h/macro.cpp at commit `0a91c07512a1f8a18cdb1990f00712a5a26680a5` were consulted for native swipe encoding and supported playback flags. No upstream implementation was copied. DS4Windows ProfileEditor was consulted for interaction ideas; no driver or source was bundled.
 
 UI8 common profile save protocol reviewed against https://github.com/artzox/DS5Dongle-Studio/blob/0a91c07512a1f8a18cdb1990f00712a5a26680a5/src/config.cpp and src/cmd.cpp (Studio 1.42.0, config v19). No firmware code installed or modified.
 
@@ -92,7 +92,7 @@ UI8 common profile save protocol reviewed against https://github.com/artzox/DS5D
 
 ### DS5Light local Xbox client (2026-11-16)
 - Runtime is now `DS5LightViGEmClient.dll`, locally built with Zig 0.13.0 from ViGEmClient MIT commit b66d02d57e32cc8595369c53418b843e958649b4. Xbox notification cancellation is drained and the native thread joined before callback/target/client release. No Xbox helper process.
-- Original client archived in development work/ for provenance, no longer distributed. Native source, build scripts, manifest hashes and LLVM/MinGW notices are bundled under vendor/vigem/DS5LightClient-*. Official driver installers are unchanged. Local DLL is not an official signed release.
+- The original client is no longer distributed. Native source, build scripts, manifest hashes and LLVM/MinGW notices are bundled under vendor/vigem/DS5LightClient-*. Official driver installers are unchanged. Local DLL is not an official signed release.
 
 - Xbox error recovery revision: checked overlapped I/O shared by connect/add/remove/update; unused DS4/async APIs and DS4 target table removed. The local MIT source and manifest document the changes.
 
@@ -102,13 +102,21 @@ UI8 common profile save protocol reviewed against https://github.com/artzox/DS5D
 - Software/mock verification is separate from physical device verification.
 
 
-### 2026-12-01 standalone QA134 performance correction
+### 2026-12-01 audio extraction optimization
 
-The local bridge copy `vendor/ds5audio_original.py` now accelerates only complete-frame front-channel byte extraction. Its original MIT notice remains in `vendor/LICENSE-Studio.txt`. The exact pre-change upstream-derived file is preserved in `tests/fixtures/ds5audio_before_qa134.py` (SHA256 `b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390`). This is a local QA modification, not a new upstream or official release. See `docs/qa-134-final-dsp.md` for scope, source commit, fallback behavior and independent original-code comparison.
+The local bridge copy `vendor/ds5audio_original.py` now accelerates only complete-frame front-channel byte extraction. Its original MIT notice remains in `vendor/LICENSE-Studio.txt`. The original upstream-derived file has SHA256 `b5a76b746e952ecb736dd424f3306e93c962d5a67174b4b4cb2a17422ea2e390`. This extraction optimization is a local change.
 
-### 2026-12-03 Switch Bluetooth and APEX 6 Pro development routes
+### 2026-12-03 Switch Bluetooth and APEX 6 Pro
 
 - Both HID routes reuse the existing CaptureSession and StudioPipeline. Studio-derived DSP licenses remain unchanged. No new runtime dependency, Nintendo driver, Flydigi driver, firmware or controller artwork is bundled.
-- `switch_haptics.py` independently implements documented Switch Pro Bluetooth reports and a host-specific stereo band-energy mapping. Source revisions, source licensing distinctions and transport limits are in `docs/switch-bluetooth-research.md` and `licenses/switch-haptics-references.txt`. The original dekuNukem protocol notes do not provide a root software license; no source code or copied lookup table is included. SDL/Linux implementations were consulted for protocol and timing cross-checks; no SDL/Linux code or binary is bundled.
-- `apex_haptics.py` uses the GPA6 grip protocol documented by Mikalai Kaliaha's openflydigi at `5e2ace80c1131255dac237854b6f60eee7196000`. Preserve `licenses/openflydigi-MIT.txt` and the per-file provenance in `docs/apex6-pro-research.md`; the upstream Qt GUI has a different GPL license and is not included. ApexSenseBridge `49d23b7061e37b8edfe88afe1a561fc62d55d865` was a Windows transport cross-reference, not an imported GPL implementation.
+- `switch_haptics.py` independently implements documented Switch Pro Bluetooth reports and a host-specific stereo band-energy mapping. Source revisions, source licensing distinctions and transport limits are in `licenses/switch-haptics-references.txt`. The original dekuNukem protocol notes do not provide a root software license; no source code or copied lookup table is included. SDL/Linux implementations were consulted for protocol and timing cross-checks; no SDL/Linux code or binary is bundled.
+- `apex_haptics.py` uses the GPA6 grip protocol documented by Mikalai Kaliaha's openflydigi at `5e2ace80c1131255dac237854b6f60eee7196000`. Preserve `licenses/openflydigi-MIT.txt` and the per-file provenance below; the upstream Qt GUI has a different GPL license and is not included. ApexSenseBridge `49d23b7061e37b8edfe88afe1a561fc62d55d865` was a Windows transport cross-reference, not an imported GPL implementation.
 - Local waveform filtering, bounded queue, session ownership, UI and tests were added for these development routes. Synthetic/host validation is separate from physical controller validation. APEX 6 non-Pro XInput operation is user-reported; it does not certify the Pro waveform route or arbitrary third-party Switch HD rumble.
+
+
+### Controller references and licensing
+
+- Mikalai Kaliaha's openflydigi files [gpa6.py](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/flydigi/gpa6.py) and [waveform.py](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/flydigi/waveform.py) are MIT licensed. Reference packets and measured fixtures use CC0-1.0. See [file licenses](https://github.com/mkaliaha/openflydigi/blob/5e2ace80c1131255dac237854b6f60eee7196000/REUSE.toml) and the [MIT notice](licenses/openflydigi-MIT.txt).
+- [ApexSenseBridge](https://github.com/ReynArts/ApexSenseBridge/tree/49d23b7061e37b8edfe88afe1a561fc62d55d865) provided a Windows compatibility cross-check. The project uses [GPL-3.0-or-later](https://github.com/ReynArts/ApexSenseBridge/blob/49d23b7061e37b8edfe88afe1a561fc62d55d865/LICENSE). Its code and binaries are not distributed here.
+- [Switch Bluetooth source revisions, authors and license notices](licenses/switch-haptics-references.txt). [HIDMaestro](https://github.com/hifihedgehog/HIDMaestro/commit/e98891bcdd167a1799bf96e484b389552a801cc8) (MIT) provided [HAC-013 descriptor evidence](https://github.com/hifihedgehog/HIDMaestro/issues/37). HID references include [hidapi](https://github.com/libusb/hidapi/blob/d6b2a974608dec3b76fb1e36c189f22b9cf3650c/windows/hid.c) and [cython-hidapi](https://github.com/trezor/cython-hidapi/blob/0b5671548f20d4e2cb4bbb95b7821839da5de146/hid.pyx).
+- [DS5_Bridge](https://github.com/SundayMoments/DS5_Bridge/tree/ba839b5104ffb775a4f20a3f5426be98b387c1a8) is a protocol reference. See its AGPL-3.0-only firmware and Companion terms, original MIT attribution and individual file notices. Pad5Light does not distribute the Bridge firmware or Companion.

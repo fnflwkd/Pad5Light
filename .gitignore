@@ -8,7 +8,8 @@ work/
 *.spec
 .env*
 config.json
-# Keep project instructions and current status under version control.
+AGENTS.md
+status.md
 handoff-evidence/
 release/
 *HANDOFF*

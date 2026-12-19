@@ -42,9 +42,13 @@ def _loopback_rows(client):
         if row['hostApi'] == api
     ])
     try:
-        default_index = int(client.get_default_wasapi_loopback()['index'])
-    except OSError:
+        default_loopback = client.get_default_wasapi_loopback()
+    except (OSError, LookupError):
+        # PyAudioWPatch raises LookupError if the default speaker has no
+        # loopback analogue. Keep explicit inputs available, never pick one.
         default_index = None
+    else:
+        default_index = int(default_loopback['index'])
     return [dict(row, is_default=int(row['index']) == default_index) for row in rows
             if row.get('isLoopbackDevice') and row.get('maxInputChannels', 0) > 0]
 
@@ -124,6 +128,59 @@ def _device_key(row):
             int(row.get('defaultSampleRate', 0)), row.get('channel_mask'))
 
 
+class _LoopbackBlocks:
+    """Optional nonblocking assembly for a device owner that can wait through gaps.
+
+    WASAPI may expose just the next packet. Consume small heads, retaining
+    fewer than 480 raw frames and their oldest queue-age estimate. Neither a
+    short read nor a PortAudio error is evidence of a healthy empty stream.
+    """
+    def __init__(self, timeout):
+        self.timeout = timeout
+        self.last_packet = None
+        self.gap = False
+        self.progress = False
+        self.partial = b''
+        self.partial_at = None
+
+    def read(self, session, available, now):
+        if type(available) is not int or available < 0:
+            raise OSError(f'Invalid WASAPI read availability: {available!r}')
+        if not session._stream.is_active():
+            raise OSError('WASAPI loopback stream stopped')
+        self.progress = available > 0
+        self.gap = self.last_packet is not None and now - self.last_packet >= self.timeout
+        if self.gap:
+            # Reset before even the first post-gap interpolation. Keep the
+            # original stream, endpoint and settings for the entire session.
+            self.last_packet = None
+            session._mixer = ChannelMixer()
+            session._resample.reset()
+            session._resample_timestamp = None
+        if self.gap or (self.partial_at is not None and now - self.partial_at >= self.timeout):
+            self.partial, self.partial_at = b'', None
+        if not available:
+            return None
+        stride = session.source_channels * 2
+        # Consume whole short packets even when completing a previous one.
+        # Otherwise a PortAudio tail plus the next packet can make the next
+        # queue-age estimate go backwards (e.g. 441, 441, then 402 + 441).
+        count = min(available, CAPTURE_FRAMES)
+        stamp = now - available / session.source_rate
+        data = session._stream.read(count, exception_on_overflow=False)
+        if len(data) != count * stride:
+            raise RuntimeError('Capture returned an incomplete PCM block')
+        oldest = stamp if self.partial_at is None else min(self.partial_at, stamp)
+        data = self.partial + data
+        size = CAPTURE_FRAMES * stride
+        if len(data) < size:
+            self.partial, self.partial_at = data, oldest
+            return None
+        self.partial = data[size:]
+        self.partial_at = stamp if self.partial else None
+        return data[:size], oldest
+
+
 class CaptureSession:
     """A single-owner, nonblocking capture session; no automatic source changes.
 
@@ -151,6 +208,7 @@ class CaptureSession:
         self._mixer = ChannelMixer()
         self._resample = None
         self._resample_timestamp = None
+        self._loopback_blocks = None
         self._cleanup_failure_unreported = ''
 
     def open(self):
@@ -159,6 +217,7 @@ class CaptureSession:
         self.error = None
         self.status = 'starting'
         self._mixer = ChannelMixer()
+        self._loopback_blocks = None
         try:
             self._resample = StreamingStereoResampler()
             self._resample_timestamp = None
@@ -239,6 +298,13 @@ class CaptureSession:
                 raise RuntimeError('Selected process exited or identity changed')
             self._next_identity_check = now + .5
 
+    def enable_loopback_wait(self, timeout):
+        """Opt in once after open. Ordinary device and process readers are unchanged."""
+        if self.closed or self.config.mode != 'device' or self._loopback_blocks is not None:
+            raise RuntimeError('Expected a newly opened loopback stream')
+        self._loopback_blocks = _LoopbackBlocks(timeout)
+        return self._loopback_blocks
+
     def read(self):
         """Return 48 kHz stereo int16 PCM, or None without blocking for silence."""
         if self.closed or self._stream is None:
@@ -262,6 +328,13 @@ class CaptureSession:
                 trace.stage('capture', 'available_return', frames=available, enter_qpc=available_enter)
                 if process:
                     self._trace_discard(trace)
+            if self._loopback_blocks is not None:
+                raw = self._loopback_blocks.read(self, available, observed_at)
+                if raw is None:
+                    return None
+                packet = self._preprocess(*raw)
+                self._loopback_blocks.last_packet = packet.captured_at
+                return packet
             if available < CAPTURE_FRAMES:
                 return None
             if process:
@@ -300,25 +373,28 @@ class CaptureSession:
                 trace.stage('capture', 'preprocess', **self.read_timing)
             if len(data) != CAPTURE_FRAMES * self.source_channels * 2:
                 raise RuntimeError('Capture returned an incomplete PCM block')
-            cfg = self.config
-            data = self._mixer.process(data, self.source_channels, self.source_rate,
-                                       cfg.rear, cfg.lfe, cfg.limiter, center=cfg.center)
-            if self.source_channels != 2:
-                source = np.frombuffer(data, '<i2').reshape(-1, self.source_channels)
-                stereo = source[:, :2] if self.source_channels > 1 else np.repeat(source, 2, axis=1)
-                data = stereo.tobytes()
-            data = self._resample(data, self.source_rate, SAMPLE_RATE)
-            original_captured_at = captured_at
-            if self._resample.used_previous_frame and self._resample_timestamp is not None:
-                # The first interpolation may still depend on the previous
-                # packet. Preserve its original QPC; never renew its expiry.
-                captured_at = min(captured_at, self._resample_timestamp)
-            self._resample_timestamp = original_captured_at
-            return CapturePacket(data, captured_at, self.source_rate, self.source_channels)
+            return self._preprocess(data, captured_at)
         except Exception as exc:
             self.error = str(exc)
             self.status = 'error'
             raise
+
+    def _preprocess(self, data, captured_at):
+        cfg = self.config
+        data = self._mixer.process(data, self.source_channels, self.source_rate,
+                                   cfg.rear, cfg.lfe, cfg.limiter, center=cfg.center)
+        if self.source_channels != 2:
+            source = np.frombuffer(data, '<i2').reshape(-1, self.source_channels)
+            stereo = source[:, :2] if self.source_channels > 1 else np.repeat(source, 2, axis=1)
+            data = stereo.tobytes()
+        data = self._resample(data, self.source_rate, SAMPLE_RATE)
+        original_captured_at = captured_at
+        if self._resample.used_previous_frame and self._resample_timestamp is not None:
+            # The first interpolation may still depend on the previous
+            # packet. Preserve its original QPC; never renew its expiry.
+            captured_at = min(captured_at, self._resample_timestamp)
+        self._resample_timestamp = original_captured_at
+        return CapturePacket(data, captured_at, self.source_rate, self.source_channels)
 
     def _trace_discard(self, trace):
         discards = getattr(self._stream, 'discards', None)

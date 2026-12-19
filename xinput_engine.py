@@ -35,6 +35,7 @@ class XInputEngine:
         self._cancel = threading.Event()
         self._thread = None
         self._output = None
+        self.capture_format = None
         self._pending_capture = None
         self._pending_output = None
         self._status = EngineStatus()
@@ -250,6 +251,9 @@ class XInputEngine:
                 if self._is_cancelled():
                     return
                 self._output = output
+                if isinstance(capture, CaptureSession):
+                    # Give the UI a single immutable snapshot, never the stream or a device handle.
+                    self.capture_format = ('' if mode == 'process' else device.get('name'), source['source_channels'])
             self._set(running=True, message='입력 대기 중 · 무음에서는 진동하지 않습니다')
             while not self._is_cancelled():
                 trace.stage('engine', 'output_snapshot')
@@ -333,6 +337,7 @@ class XInputEngine:
                     trace.fault(phase, **exception_fields(exc))
                 error = f'{type(exc).__name__}: {exc}'
         finally:
+            self.capture_format = None
             # Stop motors before potentially slow capture/helper cleanup.
             if output is not None:
                 output_pending = False

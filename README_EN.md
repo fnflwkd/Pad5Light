@@ -1,12 +1,14 @@
-# Pad5Light 1.4.5
+# Pad5Light 1.4.6
 
 ![Pad5Light](assets/pad5/banner.png)
 
-[한국어](README.md) · [Download](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.5) · [User guide](docs/USER_GUIDE_EN.md) · [Studio setup](SETUP.md) · [Release notes](CHANGELOG_EN.md)
+[한국어](README.md) · [Download](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.6) · [User guide](docs/USER_GUIDE_EN.md) · [Studio setup](SETUP.md) · [Release notes](CHANGELOG_EN.md)
 
 Turn game audio into controller vibration on Windows. Formerly DS5Light, Pad5Light combines six output modes in one application.
 
-> Hardware validation is ongoing. Bridge and individual Flydigi models have not yet been thoroughly tested for compatibility or haptic quality.
+Use Pad5Light audio haptics with **DS5 Bridge Companion** button remaps. This update also adds dark mode and automatic stereo, 5.1 and 7.1 detection.
+
+Choose **Language / 언어 → English** at the bottom left or in the top menu of a narrow window. Close and reopen Pad5Light to apply the change. Some controls still show Korean labels.
 
 ## Choose an output
 
@@ -40,6 +42,8 @@ The left panel shows battery information when the controller supplies a valid re
 New configurations start with PC suppression enabled at 55%. A saved Off setting stays off. Each game preset stores the selected mode plus devices, output settings, strengths and supported curves for Bridge, XInput, both SwitchLight modes and APEX 6 Pro. DS5Light stores available Studio readings on the PC. Loading the game preset does not write to Studio.
 
 ## Help
+
+[Device settings](DEVICE_SETTINGS_KO.txt) · [Button remapping](REMAPPING_KO.md#english-guide) · [Xbox compatibility](XBOX_KO.txt#L101)
 
 [User guide](docs/USER_GUIDE_EN.md) · [Studio settings and setup](SETUP.md) · [Release notes](CHANGELOG_EN.md)
 

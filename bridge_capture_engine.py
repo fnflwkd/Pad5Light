@@ -7,7 +7,8 @@ one bounded packet. The caller must schedule steps while input is absent.
 
 BridgeOutputAdapter remains simulation-only; the product explicitly constructs
 BridgeLiveOutputAdapter through bridge_live_device.create_live_engine. A bare
-engine still fails closed. Capture/DSP/timestamps/lifecycle are shared unchanged.
+engine still fails closed. Only checked live device loopback can wait through
+an input gap. Unverified missing input retains the original expiry policy.
 """
 from __future__ import annotations
 
@@ -84,6 +85,7 @@ class _Owner:
         self.cancelled = threading.Event()
         self.pipeline = None
         self.capture = None
+        self.loopback = None
         self.output_token = None
         self.adapter_pending = True
         self.source_format = None
@@ -134,6 +136,19 @@ class BridgeCaptureEngine:
     def snapshot(self):
         with self._state_lock:
             return self._status
+
+    @property
+    def waiting_for_input(self):
+        with self._state_lock:
+            return (self._status.running and self._status.audio == 'waiting'
+                    and self._owner is not None and self._owner.loopback is not None)
+
+    @property
+    def loopback_progress(self):
+        """The worker can immediately drain another small WASAPI packet."""
+        with self._state_lock:
+            return (self._owner is not None and self._owner.loopback is not None
+                    and self._owner.loopback.progress)
 
     def _set(self, **values):
         with self._state_lock:
@@ -230,6 +245,9 @@ class BridgeCaptureEngine:
         owner.last_clock = float(value)
         return float(value)
 
+    def _configure_capture(self, owner):
+        """Unqualified and offline captures keep strict no-input expiry."""
+
     def start(self, request, *, temporary_settings=False):
         if type(temporary_settings) is not bool:
             raise ValueError('temporary_settings must be bool')
@@ -263,6 +281,7 @@ class BridgeCaptureEngine:
                 if any(type(value) is not int or value <= 0 for value in source_format):
                     raise ValueError('Capture source format was not confirmed')
                 owner.source_format = source_format
+                self._configure_capture(owner)
                 self._check(owner)
                 owner.output_token = self._output.start(validation, temporary_settings=temporary_settings)
                 self._check(owner)
@@ -337,17 +356,32 @@ class BridgeCaptureEngine:
                     self._abort(owner, 'source_ended', '', audio='ended')
                     return None
                 self._check(owner)
-                if packet is None:
-                    if not self._output.poll(owner.output_token):
+                gap = owner.loopback is not None and owner.loopback.gap
+                pcm = self._packet(owner, packet) if packet is not None else None
+                if packet is None or gap:
+                    stage = 'output_error'
+                    healthy = (self._output.poll(owner.output_token) if owner.loopback is None else
+                               self._output.poll_loopback(owner.output_token, empty=packet is None, gap=gap))
+                    if not healthy:
                         self._check(owner)
                         state = self._output.snapshot()
                         self._abort(owner, state.reason, state.error or state.reason)
-                    else:
+                        return None
+                    self._check(owner)
+                    if gap:
+                        stage = 'processing_error'
+                        settings = getattr(owner.pipeline, 'studio_settings', owner.request.studio)
+                        owner.pipeline = self._pipeline_factory(owner.request.controls, settings)
+                        with self._state_lock:
+                            self._check(owner)
+                            self._set(audio='waiting', reason='waiting', peak=0., processing_ms=0.)
+                    elif owner.loopback is None:
                         with self._state_lock:
                             self._check(owner)
                             self._set(audio='waiting', reason='waiting')
-                    return None
-                pcm = self._packet(owner, packet)
+                    if packet is None:
+                        return None
+                    self._fresh(owner, packet.captured_at)
                 self._check(owner)
                 before = self._now(owner)
                 stage = 'processing_error'

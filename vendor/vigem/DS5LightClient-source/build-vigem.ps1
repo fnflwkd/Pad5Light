@@ -11,7 +11,7 @@ Push-Location $root
 try {
     $buildDir = Join-Path $root 'work/native_toolchain'
     New-Item -ItemType Directory -Force $buildDir | Out-Null
-    $common = @('c++','-shared','-O2','-g0','-std=c++17','-DSTRSAFE_NO_DEPRECATE','-DVIGEM_DYNAMIC','-DVIGEM_EXPORTS','-DUNICODE','-D_UNICODE','-I','native/vigem-client/include','native/vigem-client/src/ViGEmClient.cpp','-lsetupapi')
+    $common = @('c++','-shared','-O2','-g0','-s','-std=c++17','-DSTRSAFE_NO_DEPRECATE','-DVIGEM_DYNAMIC','-DVIGEM_EXPORTS','-DUNICODE','-D_UNICODE','-I','native/vigem-client/include','native/vigem-client/src/ViGEmClient.cpp','-lsetupapi')
     & $ZigExe @common -o (Join-Path $buildDir 'DS5LightViGEmClient.dll')
     if ($LASTEXITCODE -ne 0) { throw 'ViGEm client build failed' }
     Copy-Item -LiteralPath (Join-Path $buildDir 'DS5LightViGEmClient.dll') -Destination 'vendor/vigem/DS5LightViGEmClient.dll'

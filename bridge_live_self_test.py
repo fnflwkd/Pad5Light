@@ -4,26 +4,33 @@ import hashlib
 import struct
 import threading
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class SyntheticBridgeDevice:
     """Only OS endpoints/PortAudio/WinUSB reports and capture PCM are fake."""
+    interface = r'\\?\usb#vid_054c&pid_0ce6&mi_05#synthetic#{e4c8b2a9-87f5-4c4c-9e52-2b4c1b8b4f62}'
     def __init__(self):
-        from scripts.bridge_simulation import ManualClock
+        from scripts.bridge_simulation import ManualClock, capture_device
         self.clock = ManualClock()
+        self.source = capture_device(mix_rate=48000)
         self.expected = dict(endpoint_id='test-bridge-render', container_id='test-bridge-container',
                              name='Synthetic Bridge', mix_rate=48000, mix_channels=4,
                              channel_mask=0x33, maxOutputChannels=4)
         self.events, self.writes, self.reports, self.captures, self.pipelines = [], [], [], [], []
         self.fail_render_open = self.fail_render_close = self.fail_control_close = False
         self.fail_write = False
+        self.session_check = lambda endpoint_id, *, rendering: None
         self.fail_stop_once = False
         self.render_open_hook = self.control_open_hook = lambda:None
         self.control_read_hook = lambda:None
         self.packet_factory = lambda index: self.packet() if index == 0 else None
         self.status = bytearray(64)
         self.identity = bytearray(64)
+        self.ack = bytearray(64)
+        self.ack[:7] = b'\x03DS5B\x01\x18'
+        self.ack[7] = 0x22
+        struct.pack_into('<HI', self.ack, 11, 5, 12345)
         for data, report in ((self.status,1), (self.identity,13)):
             data[0:7] = bytes((report,)) + b'DS5B' + bytes((1,24))
         self.status[7] = self.status[8] = self.status[12] = 1
@@ -44,7 +51,10 @@ class SyntheticBridgeDevice:
         if include_sessions:raise AssertionError('Unexpected session enumeration')
         return dict(complete=True,endpoints=[dict(id=self.expected['endpoint_id'],
                     name=self.expected['name'],container_id=self.expected['container_id'],
-                    mix_channels=4,mix_rate=48000,channel_mask=0x33)])
+                    mix_channels=4,mix_rate=48000,channel_mask=0x33),
+                    dict(id=self.source['endpoint_id'], name=self.source['name'].removesuffix(' [Loopback]'),
+                         mix_channels=self.source['mix_channels'], mix_rate=self.source['mix_rate'],
+                         channel_mask=self.source['channel_mask'])])
 
     def audio_client(self):
         fixture = self
@@ -90,6 +100,7 @@ class SyntheticBridgeDevice:
                 fixture.events.append(('control_read',report))
                 fixture.control_read_hook()
                 if report == 1:return bytes(fixture.status)
+                if report == 3:return bytes(fixture.ack)
                 if report == 13:return bytes(fixture.identity)
                 raise AssertionError('A non-read-only control operation was requested')
             def close(self):
@@ -104,6 +115,7 @@ class SyntheticBridgeDevice:
     def renderer_factory(self, expected, **kwargs):
         from bridge_audio_transport import BridgeAudioTransport
         return BridgeAudioTransport(expected,client_factory=self.audio_client,
+                                    session_check=self.session_check,
                                     endpoint_reader=self.endpoint_snapshot,**kwargs)
 
     def observer_factory(self,container):
@@ -146,10 +158,27 @@ class SyntheticBridgeDevice:
         from core import Controls
         from studio_pipeline import StudioSettings
         from xinput_capture import CaptureConfig
-        from scripts.bridge_simulation import capture_device
-        return dict(capture=CaptureConfig(expected_device=capture_device()),controls=Controls(),
+        return dict(capture=CaptureConfig(expected_device=self.source),controls=Controls(),
                     studio=StudioSettings(),input_timeout=.25,max_packet_frames=4800,poll_interval=.002,
                     expected_output=deepcopy(self.expected),manual_raw_confirmed=True)
+
+    def initial_state(self):
+        self.status[17:20] = bytes(3)
+        self.ack[7:13] = bytes(6)
+
+    def discovery(self, **options):
+        from bridge_discovery import BridgeDiscovery
+        def inventory():
+            client = self.audio_client()
+            rows = [*client.get_device_info_generator(), dict(self.source, hostApi=9)]
+            client.get_device_info_generator = lambda: iter(rows)
+            client.get_default_wasapi_loopback = lambda: self.source
+            client.get_default_wasapi_device = lambda **_: dict(name=self.source['name'].removesuffix(' [Loopback]'))
+            return client
+        defaults = dict(reader=self.endpoint_snapshot, client_factory=inventory,
+                        paths=lambda: [self.interface], container=lambda _: self.expected['container_id'],
+                        observer_factory=self.observer_factory, session_check=self.session_check)
+        return BridgeDiscovery(**dict(defaults, **options))
 
 
 def synthetic_live_bridge_self_test():
@@ -289,10 +318,133 @@ def synthetic_live_bridge_self_test():
                 engine.close()
         result['start_and_write_stop_failure_reported_before_retry']=True
         result.update(synthetic_live_monitor_self_test())
+        result.update(synthetic_live_loopback_self_test())
+        result['companion_audio_only'] = synthetic_live_loopback_self_test(companion=True)
+        result.update(synthetic_bridge_boot_test())
         return result
     finally:
         release.set()
         if backend is not None:backend.close()
+
+
+def synthetic_bridge_boot_test():
+    """Frozen discovery, boot ACK, repeated preflight and overlapping audio."""
+    from bridge_live_device import BridgeDeviceTransport
+    from unified_settings import validate_bridge_output
+    fixture = SyntheticBridgeDevice()
+    fixture.initial_state()
+    other_active = False
+    def check(endpoint_id, *, rendering):
+        if endpoint_id != fixture.expected['endpoint_id']:
+            raise AssertionError('Wrong session endpoint')
+        if other_active:
+            raise OSError('Synthetic active writer')
+    fixture.session_check = check
+    scan = fixture.discovery()
+    scan.run(None, '')
+    if (scan.error or scan.cleanup_error or not scan.inspection.boot_raw
+            or fixture.reports[0].opened or 'stream_open' in fixture.events):
+        raise AssertionError('Invalid read-only discovery: ' + scan.error)
+    live = BridgeDeviceTransport(validate_bridge_output(scan.target), inspection=scan.inspection,
+                                 renderer_factory=fixture.renderer_factory,
+                                 observer_factory=fixture.observer_factory, clock=fixture.clock)
+    try:
+        live.open()
+        if fixture.events.count(('control_read', 3)) != 2:
+            raise AssertionError('Missing independent boot ACKs')
+        other_active = True
+        if live._monitor_once():
+            raise AssertionError('Ignored overlapping writer')
+        try:
+            live.write(bytes(8))
+        except OSError as exc:
+            if 'Synthetic active writer' not in str(exc):
+                raise
+        else:
+            raise AssertionError('Submitted PCM after writer conflict')
+    finally:
+        live.close()
+    return dict(verified_single_bridge=True, boot_ack_rechecked=True,
+                conflict_blocks_pcm=True, boot_test_report_ids=[1, 3, 13])
+
+
+def synthetic_live_loopback_self_test(*, companion=False):
+    """Run the frozen device capture owner against a synthetic PortAudio stream."""
+    from bridge_live_device import BridgeDeviceTransport, LiveBridgeCaptureEngine
+    from bridge_live_output import BridgeLiveOutputAdapter
+
+    def require(condition, message):
+        if not condition:
+            raise AssertionError(message)
+
+    fixture = SyntheticBridgeDevice()
+    client = Mock()
+    client.get_host_api_info_by_type.return_value = dict(index=fixture.source['hostApi'])
+    client.get_device_info_generator.return_value = [fixture.source]
+    client.get_default_wasapi_loopback.return_value = fixture.source
+    stream = client.open.return_value
+    stream.is_active.return_value = True
+    stream.read.return_value = struct.pack('<hh', 24000, 24000) * 480
+    if companion:
+        no_control = Mock(side_effect=AssertionError('Companion mode attempted WinUSB'))
+        providers = dict(paths=lambda: [fixture.interface], container=lambda _: fixture.expected['container_id'],
+                         observer_factory=no_control)
+        scan = fixture.discovery(companion=True, **providers)
+        scan.run(None, '')
+        require(scan.target and not scan.error and not scan.cleanup_error, 'Companion scan failed')
+        from unified_settings import validate_bridge_output
+        live = BridgeDeviceTransport(validate_bridge_output(scan.target), companion=True,
+                                     companion_confirmed=True, inspection=scan.inspection,
+                                     renderer_factory=fixture.renderer_factory, clock=fixture.clock,
+                                     source_endpoint_id=fixture.source['endpoint_id'], **providers)
+    else:
+        live = fixture.transport(source_endpoint_id=fixture.source['endpoint_id'])
+    engine = LiveBridgeCaptureEngine(live, input_timeout=.25, max_packet_frames=4800,
+                                     output_factory=BridgeLiveOutputAdapter, clock=fixture.clock)
+
+    def tick(frames):
+        fixture.clock.advance(.05)
+        require(live._monitor_once(), 'Loopback monitor failed')
+        stream.get_read_available.return_value = frames
+        block = engine.step(token)
+        require(engine.snapshot().running, str(engine.snapshot()))
+        return block
+
+    # Drive the real monitor manually so the fake QPC does not race a wall-clock tick.
+    with patch('xinput_capture.pa.PyAudio', return_value=client), \
+         patch('windows_audio.snapshot', fixture.endpoint_snapshot), \
+         patch('xinput_capture.time', perf_counter=fixture.clock), \
+         patch.object(live, '_watch', live._cancelled.wait):
+        try:
+            token = engine.start(engine.prepare(fixture.settings()['capture']))
+            require(token is not None, str(engine.snapshot()))
+            for _ in range(10):
+                require(tick(0) is None and engine.waiting_for_input, 'First input wait lost')
+            require(not fixture.writes and not stream.read.called, 'Empty loopback emitted PCM')
+            first = tick(480)
+            require(first is not None and any(first.data), 'No active waveform')
+            for _ in range(10):
+                require(tick(0) is None, 'Empty loopback generated a capture block')
+            require(engine.waiting_for_input and engine.snapshot().packets == 1, 'Gap counted as input')
+            require(fixture.writes == [first.data, bytes(2048 * 8)], 'Expected one zero tail')
+            resumed = tick(480)
+            require(resumed == first and not engine.waiting_for_input, 'Resume leaked DSP history')
+            require(client.open.call_count == fixture.events.count('stream_open') == 1,
+                    'Capture or render reopened on resume')
+            engine.request_stop()
+            require(engine.step(token) is None and stream.read.call_count == 2
+                    and fixture.writes == [first.data, bytes(2048 * 8), resumed.data],
+                    'Stopped owner accepted more input or output')
+            require(engine.close() and live.snapshot().host_closed, 'Loopback cleanup incomplete')
+        finally:
+            engine.close()
+    evidence = dict(loopback_first_wait=True, loopback_idle_tail_frames=2048,
+                    loopback_same_session_resume=True, loopback_stop_blocks_late_input=True)
+    if companion:
+        require(not no_control.called and not fixture.reports and engine.battery_source is None,
+                'Unexpected Companion control or battery access')
+        evidence.update(observer_calls=no_control.call_count, control_handles=len(fixture.reports))
+    return evidence
 
 
 def synthetic_live_monitor_self_test():

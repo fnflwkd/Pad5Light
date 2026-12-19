@@ -43,6 +43,11 @@ class GainMailbox(_SessionMailbox):
             def __init__(self, *args, **kwargs):
                 self.inner = factory(*args, **kwargs)
 
+            @property
+            def studio_settings(self):
+                """Keep already applied live values when Bridge drops its DSP history."""
+                return self.inner.processing.studio
+
             def process(self, *args, **kwargs):
                 pending = mailbox.take()
                 if pending is not None:

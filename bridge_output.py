@@ -337,13 +337,17 @@ class BridgeOutputAdapter:
             return owner if (owner is not None and token is owner.token
                              and not owner.cancelled.is_set() and self._status.ready) else None
 
+    @staticmethod
+    def _expiry_origin(owner):
+        return owner.last_input
+
     def _health(self, owner):
         self._check_cancel(owner)
         observed = self._observe()
         self._same(owner.expected, observed)
         owner.expected = observed
         now = self._now(owner)
-        if now - owner.last_input >= self.input_timeout:
+        if now - self._expiry_origin(owner) >= self.input_timeout:
             self._failure(RuntimeError('Audio input expired'), 'stale_input')
             raise _Cancelled()
         self._check_cancel(owner)

@@ -1,4 +1,4 @@
-"""UI-only localization. No dependency from the audio processing thread."""
+"""UI-only preferences and localization. No dependency from the audio processing thread."""
 import ctypes
 import json
 import locale
@@ -8,11 +8,18 @@ import sys
 import tempfile
 from translations import EN, STATUS_KO
 
-AUTO_KO = '자동 선택 · 기존 BAT 방식'
+AUTO_KO = '자동 선택 (권장)'
+_LEGACY_AUTO = '자동 선택 · 기존 BAT 방식'
 
 def settings_path():
     if '--ui-test-path' in sys.argv:
         return Path(sys.argv[sys.argv.index('--ui-test-path') + 1])
+    # Language is loaded on import, before UnifiedApp parses its isolated profile.
+    for index, arg in enumerate(sys.argv[1:], 1):
+        if arg == '--settings-dir' and index + 1 < len(sys.argv):
+            return Path(sys.argv[index + 1]) / 'ui.json'
+        if arg.startswith('--settings-dir='):
+            return Path(arg.split('=', 1)[1]) / 'ui.json'
     return Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'DS5Light' / 'ui.json'
 
 def system_language():
@@ -23,21 +30,36 @@ def system_language():
     except Exception:
         return 'en'
 
-def load_language(path=None):
+def _load_preference(key,path):
     try:
-        value=json.loads((path or settings_path()).read_text(encoding='utf-8'))['language']
-        if value in ('ko','en'): return value
+        return json.loads((path or settings_path()).read_text(encoding='utf-8'))[key]
     except (OSError,ValueError,KeyError,TypeError):
-        pass
-    return system_language()
+        return None
+
+def load_language(path=None):
+    value=_load_preference('language',path)
+    return value if value in ('ko','en') else system_language()
+
+def load_dark_mode(path=None) -> bool:
+    return _load_preference('dark_mode',path) is True
 
 def save_language(value,path=None):
     if value not in ('ko','en'): raise ValueError('Unsupported language')
+    _save_preference('language',value,path)
+
+def save_dark_mode(value,path=None):
+    if type(value) is not bool: raise ValueError('Dark mode must be a boolean')
+    _save_preference('dark_mode',value,path)
+
+def _save_preference(key,value,path):
     path=path or settings_path()
     # Preserve unrelated preferences and never overwrite unreadable user data.
-    data=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    try:
+        data=json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        data={}
     if not isinstance(data,dict): raise ValueError('Invalid UI settings file')
-    data['language']=value
+    data[key]=value
     path.parent.mkdir(parents=True,exist_ok=True)
     name=None
     try:
@@ -63,7 +85,8 @@ def tr(text):
     return text
 
 def canonical_device(value):
-    return AUTO_KO if value in (AUTO_KO, EN[AUTO_KO]) else value
+    return AUTO_KO if value in (AUTO_KO, EN[AUTO_KO], _LEGACY_AUTO, EN[_LEGACY_AUTO],
+                                '자동 선택', EN['자동 선택']) else value
 
 def display_device(value):
     return tr(AUTO_KO) if canonical_device(value)==AUTO_KO else value

@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import build_provenance as base
-from scripts.build_qa134_helper import verify_receipt as verify_helper
+from scripts.build_process_capture import verify_receipt as verify_helper
 
 APPLICATION = 'Pad5Light'
 INPUT_NAME = 'unified-build-inputs.json'
@@ -34,7 +34,7 @@ def extra_inputs():
         'native/build-vigem.ps1', 'native/package-vigem.py', 'native/rumble_probe.c', 'build_unified.ps1',
         'scripts/build_studio_runtime.py', 'scripts/build_provenance.py',
         'scripts/unified_build_provenance.py', 'scripts/package_unified.py',
-        'scripts/build_qa134_helper.py', 'scripts/verify_unified_qa134.py',
+        'scripts/build_process_capture.py', 'scripts/verify_unified_build.py',
         'scripts/bridge_simulation.py', 'pad5_version_info.txt', 'assets/pad5/pad5light.ico', 'assets/dualsense-ui.png',
         'default_config.json', 'requirements.txt', 'requirements-build.txt'))
     return {p.relative_to(ROOT).as_posix(): digest(p) for p in sorted(set(paths))}

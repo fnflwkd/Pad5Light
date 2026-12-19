@@ -99,7 +99,7 @@ class StudioWindow:
             ttk.Separator(page).pack(fill='x',pady=(4,16))
         self.settings_dialog=DeviceSettingsWindow(self,parent=page)
         if page is not box:
-            self.preset_alert=ttk.Label(box,foreground='#955111')
+            self.preset_alert=ttk.Label(box,style='Warning.TLabel')
             self.preset_alert.pack(anchor='w')
         self.status=tk.StringVar(value=msg('조회 버튼을 누르세요.','Select Refresh.'))
         self.status_label=note('');self.status_label.configure(textvariable=self.status)

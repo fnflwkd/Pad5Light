@@ -24,6 +24,12 @@ from bridge_output import (BridgeOutputAdapter, BridgeOutputStatus,
 from bridge_pipeline import BridgePcmBlock
 
 
+# Two nominal 64-sample Bridge batches at 3 kHz, in 48 kHz host frames.
+# A bounded all-zero tail can follow a partial batch with a neutral one.
+# It is neither captured PCM nor a device-side flush acknowledgement.
+_IDLE_TAIL = bytes(2 * 64 * (48000 // 3000) * 8)
+
+
 @dataclass(frozen=True)
 class LiveBridgeBinding:
     endpoint_id: str
@@ -68,6 +74,7 @@ class _LiveOwner:
     last_input: float = 0.
     last_clock: float = 0.
     last_captured_at: float | None = None
+    last_empty_poll: float | None = None
 
 
 class BridgeLiveOutputAdapter(BridgeOutputAdapter):
@@ -175,6 +182,37 @@ class BridgeLiveOutputAdapter(BridgeOutputAdapter):
                 self._cleanup(owner)
                 return None
 
+    @staticmethod
+    def _expiry_origin(owner):
+        # A healthy empty device poll proves worker progress only. The
+        # original PCM timestamps remain independent and never get rebased.
+        return owner.last_input if owner.last_empty_poll is None else owner.last_empty_poll
+
+    def poll_loopback(self, token, *, empty, gap):
+        """Only called after a successful live device availability/read check."""
+        with self._operation:
+            owner = self._active(token)
+            if owner is None:
+                return False
+            try:
+                now = self._health(owner)
+                if empty:
+                    owner.last_empty_poll = now
+                if gap:
+                    # One write on active -> idle. No neutral loop during a
+                    # long wait, and no input, DSP or packet accounting here.
+                    def before_write():
+                        self._health(owner)
+                    accepted = self.transport.write(_IDLE_TAIL, before_write=before_write)
+                    if type(accepted) is not int or accepted * 8 != len(_IDLE_TAIL):
+                        raise RuntimeError('Partial/unknown Bridge idle tail acceptance')
+                    self._health(owner)
+                return True
+            except Exception as exc:
+                self._failure(exc)
+                self._cleanup(owner)
+                return False
+
     def submit(self, token, block, *, captured_at=None):
         """Accept exactly one prepared PCM block without rebasing capture age."""
         if (captured_at is not None and (isinstance(captured_at, bool)
@@ -212,6 +250,7 @@ class BridgeLiveOutputAdapter(BridgeOutputAdapter):
                     raise _Cancelled()
                 owner.last_input = source_time
                 owner.last_captured_at = source_time
+                owner.last_empty_poll = None
                 return True
             except Exception as exc:
                 if not isinstance(exc, _Cancelled) or self.snapshot().reason != 'stale_input':

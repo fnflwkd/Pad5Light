@@ -40,7 +40,6 @@ def package(folder):
     for name in ('LICENSE.txt', 'LICENSE_EN.txt', 'SOURCES.md'):
         shutil.copy2(ROOT / name, folder / name)
     shutil.copy2(ROOT / 'docs/QUICK_START.txt', folder / 'START_HERE.txt')
-    shutil.copy2(ROOT / 'docs/rumble-field-test-ko.md', folder / 'RUMBLE_TEST_KO.md')
     # The portable default is a template, never a user's runtime config.json.
     shutil.copy2(ROOT / 'default_config.json', folder / 'default_config.json')
     shutil.copytree(ROOT / 'studio-presets', folder / 'studio-presets', dirs_exist_ok=True)
@@ -71,29 +70,28 @@ def package(folder):
         'are included in this executable. Local PCM packing, read-only WinUSB STATUS/IDENTITY\n'
         'client and Studio-style PortAudio/WASAPI lifecycle adapters are separate\n'
         'Python code. The Studio-derived pipeline keeps its own MPL/MIT notices.\n'
-        'Bridge host transport is implemented with explicit selection and manual raw-mode conditions.\n'
-        'Firmware 2.0.1/protocol 1.24 DS/DualSense is the conditional profile, not hardware certification.\n'
+        'Companion handles control in shared use. Standalone mode uses read-only preflight.\n'
+        'Firmware 2.0.1/protocol 1.24, standard DualSense. See the guide for supported modes.\n'
         'No firmware setting writes, complete neutral readback, firmware flush or physical-zero ACK.\n'
-        'Simulation is test-only; physical device compatibility is unverified.\n'
+        'Self-tests use simulated devices. Compatibility varies with hardware.\n'
         'See docs/USER_GUIDE_EN.md in Pad5Light-source.zip.\n',
         encoding='utf-8')
     (folder / 'MODIFICATIONS.txt').write_text(
-        'Pad5Light 1.4.5 (formerly DS5Light), 2026-12-13.\n'
+        'Pad5Light 1.4.6 (formerly DS5Light), 2026-12-19.\n'
+        'Added Companion support, USB mode discovery, Bridge gain boost and input waiting.\n'
+        'Added dark mode, a bilingual language menu and automatic capture channel selection.\n'
         'Updated the Tk dashboard, remap and input-test views, contextual help, and battery display.\n'
         'Game presets include independent output settings. New profiles enable PC suppression.\n'
         'Built at the DS5Light author request with Codex assistance.\n'
         'DS5Light public content reference: da5a9d8ebcc2eb517c09a3a6ce0f7eaf1b0273dd.\n'
-        'Local DS5Light 1.3.4 QA source: 64b77a57030bb89b42beb09fd3260bfd6acd7a8b.\n'
-        'QA product freeze: b3ca21d92df22f3c27a28eec8c4be84f444d7a88.\n'
-        'Reviewed intent merge; no established common Git ancestor.\n'
         'Studio-derived DSP base: 76b2e0a762a6b0d73a9d512a68e2282fb29207cb.\n'
         'One GUI selects one active output; switching stops and cleans the old session.\n'
         'Existing Studio PCM path and separate PC Studio-derived XInput path are preserved.\n'
         'Bridge reuses caller-stepped capture/pipeline on its own worker and adds a live host renderer.\n'
-        'Explicit endpoint, read-only identity/status and per-start manual raw confirmation are required.\n'
+        'Companion controls remapping and device configuration. Confirm the audio target before starting.\n'
         'Host cleanup failures retain ownership; firmware/BT tail remains unverified. No fake default.\n'
         'Game-input acquisition and Flydigi trigger transport are not implemented.\n'
-        'Physical controller compatibility and haptic quality are not validated.\n'
+        'Hardware checks of the Bridge update do not cover every device or this final package.\n'
         'Development addition 2026-12-03: Switch Bluetooth frequency/amplitude output and\n'
         'APEX 6 Pro dedicated-receiver grip waveform output reuse the PC capture and DSP.\n'
         'Explicit selection, protocol preflight, bounded audio queue and retained failed cleanup.\n'
@@ -102,7 +100,7 @@ def package(folder):
         'per-output curves, remap retry selection and ViGEm enumeration checks.\n'
         'Additional changes: capture failure handling, output cancellation, Tk polling,\n'
         'settings conflict detection, multichannel mixing and packaging checks.\n'
-        'See docs/hid-haptics.md and THIRD_PARTY/HID-haptics for scope and source notices.\n'
+        'See docs/USER_GUIDE_EN.md and THIRD_PARTY/HID-haptics for scope and source notices.\n'
         'See START_HERE.txt and Pad5Light-source.zip for scope and build instructions.\n'
         'Original notices and per-file licenses remain in force.\n', encoding='utf-8')
     manifest = []
@@ -115,13 +113,11 @@ def package(folder):
     (folder / 'build-manifest.json').write_text(json.dumps(dict(
         application=APPLICATION, source_files=manifest,
         ds5light_commit='da5a9d8ebcc2eb517c09a3a6ce0f7eaf1b0273dd',
-        ds5light_qa_commit='64b77a57030bb89b42beb09fd3260bfd6acd7a8b',
-        ds5light_qa_product_commit='b3ca21d92df22f3c27a28eec8c4be84f444d7a88',
         studio_commit='76b2e0a762a6b0d73a9d512a68e2282fb29207cb',
         bridge_reference_commit='ba839b5104ffb775a4f20a3f5426be98b387c1a8',
         wdl_reference_commit='afc0f78dca4a1743a948839ac75f4d7059d739c3',
         bridge_actual_transport_implemented=True, bridge_actual_device_validation=False,
-        bridge_contract='host_cleanup_manual_raw_readonly_preflight',
+        bridge_contract='companion_audio_only_or_standalone_with_readonly_preflight',
         hid_routes=list(HID_MODES),
         hid_actual_device_validation=False,
         executable_sha256=digest(folder / (APPLICATION + '.exe')),
@@ -176,11 +172,11 @@ def portable(folder):
     # Never sweep a previously launched user's settings or diagnostics into a ZIP.
     allowed = set(validate_build(folder)['frozen_files']) | set(notice_files(folder))
     allowed.update(('Pad5Light-source.zip', 'build-manifest.json', 'build-receipt.json',
-                    'SOURCES.md', 'START_HERE.txt', 'RUMBLE_TEST_KO.md'))
+                    'SOURCES.md', 'START_HERE.txt'))
     allowed.update(p.relative_to(ROOT).as_posix() for p in tree_files(ROOT / 'studio-presets'))
     if {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()} != allowed:
         raise RuntimeError('Unexpected portable inventory; use a fresh build folder')
-    target = folder.parent / 'Pad5Light-1.4.5-Windows-x64.zip'
+    target = folder.parent / 'Pad5Light-1.4.6-Windows-x64.zip'
     # Keep the previous verified ZIP intact through compression and CRC checks.
     with tempfile.TemporaryDirectory(dir=target.parent, prefix='pad5-zip-') as staging:
         pending = Path(staging) / target.name

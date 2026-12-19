@@ -11,6 +11,7 @@ import tkinter as tk
 
 from localization import LANGUAGE
 from ui_help import help_icon
+from pad_theme import palette, themed
 
 
 def _text(ko, en):
@@ -173,30 +174,29 @@ class BatteryDisplay:
         self.sampler = XInputSampler()
         self._previous = self._key = self._slot_trace = None
         self._next = 0.
-        bg, ink, muted = '#F5F8FC', '#152641', '#546783'
-        card = self.card = tk.Frame(parent, bg=bg, highlightthickness=1, highlightbackground='#DDE5F0',
-                                    highlightcolor='#205EE5', takefocus=True, padx=6, pady=8)
+        card = self.card = themed(tk.Frame(parent, highlightthickness=1, takefocus=True, padx=6, pady=8),
+                                  bg='soft', highlightbackground='border', highlightcolor='accent')
         card.pack(fill='x')
-        title = tk.Frame(card, bg=bg)
+        title = themed(tk.Frame(card), bg='soft')
         title.pack(fill='x')
         # Match the fixed-pixel dashboard labels even at 165 px compact width.
-        header = tk.Label(title, text=_text('패드 배터리', 'Battery'), bg=bg, fg=ink,
-                          font=('맑은 고딕', -14, 'bold'), padx=0)
+        header = themed(tk.Label(title, text=_text('패드 배터리', 'Battery'),
+                                 font=('맑은 고딕', -14, 'bold'), padx=0), bg='soft', fg='fg')
         header.pack(side='left')
         help_icon(title, _text(
             '실행 중에는 실제 출력 중인 패드를 표시합니다. — 는 잔량을 알 수 없다는 뜻입니다.\n'
             'Studio와 XInput은 카드를 눌러 다시 조회합니다. XInput은 네 단계이며 유선으로 보고되는 동글은 잔량이 없습니다.\n'
-            'Bridge와 APEX 6 Pro는 장치 확인 응답을, Switch는 시작할 때 받은 값만 표시합니다.',
+            'Bridge 단독과 APEX 6 Pro는 장치 응답을, Switch는 시작할 때 받은 값만 표시합니다. 병용 시 Companion에서 확인하세요.',
             'The active pad takes priority. A dash means no reading.\n'
             'Click to refresh Studio or XInput. XInput has four levels. Wired reports have no level.\n'
-            'Bridge and APEX 6 Pro use device checks. Switch shows its startup reading.'))
-        self.level = tk.Label(title, bg=bg, fg=ink, font=('맑은 고딕', -16, 'bold'), padx=0)
+            'Standalone Bridge and APEX 6 Pro use device checks. Switch shows its startup reading. In Companion mode check Companion.'))
+        self.level = themed(tk.Label(title, font=('맑은 고딕', -16, 'bold'), padx=0), bg='soft')
         self.level.pack(side='right')
-        row = tk.Frame(card, bg=bg)
+        row = themed(tk.Frame(card), bg='soft')
         row.pack(fill='x', pady=(6, 0))
-        self.icon = tk.Canvas(row, width=34, height=18, bg=bg, bd=0, highlightthickness=0)
+        self.icon = themed(tk.Canvas(row, width=34, height=18, bd=0, highlightthickness=0), bg='soft')
         self.icon.pack(side='left', padx=(1, 3))
-        self.detail = tk.Label(row, bg=bg, fg=muted, font=('맑은 고딕', -12), padx=0)
+        self.detail = themed(tk.Label(row, font=('맑은 고딕', -12), padx=0), bg='soft', fg='muted')
         self.detail.pack(side='left')
         for widget in (card, title, header, self.level, row, self.icon, self.detail):
             widget.bind('<Button-1>', self._request)
@@ -238,7 +238,7 @@ class BatteryDisplay:
             return
         self._bind_slot()
         mode = state.active or state.selected
-        key = (mode, state.generation, state.phase, state.selected)
+        key = (mode, state.generation, state.phase, state.selected, self._companion(mode))
         now = time.monotonic()
         if self._key == key and now < self._next and not manual:
             return
@@ -259,7 +259,14 @@ class BatteryDisplay:
         if sample == self._previous:
             return
         self._previous = sample
-        color = '#546783' if sample.level is None else '#BF3348' if sample.level * 4 <= sample.maximum else '#008367'
+        self.redraw()
+
+    def redraw(self):
+        sample = self._previous
+        if sample is None:
+            return
+        p = palette(self.card)
+        color = p.muted if sample.level is None else p.bad if sample.level * 4 <= sample.maximum else p.good
         self.level.configure(text=sample.label, fg=color)
         self.detail.configure(text=sample.detail)
         icon = self.icon
@@ -272,11 +279,17 @@ class BatteryDisplay:
             icon.create_rectangle(4, 5, 4 + max(1, round(23 * sample.level / sample.maximum)), 13,
                                   outline='', fill=color)
 
+    def _companion(self, mode):
+        return (mode == 'ds5bridgelight'
+                and getattr(getattr(self.app, 'bridge_panel', None), 'companion', False) is True)
+
     def _sample(self, state, mode, manual):
         if state.phase not in ('running', 'stopped', 'error'):
             return Reading(detail=_text('전환 대기', 'Waiting'))
         if mode == 'ds5light':
             return studio_reading(self.app.battery)
+        if self._companion(mode):
+            return Reading(detail=_text('Companion에서 확인', 'See Companion'))
         source = self.app.coordinator.battery_source(mode, state.generation) if state.active else None
         if mode == 'xinputlight':
             variable = self.app.xinput_panel.variables['slot']

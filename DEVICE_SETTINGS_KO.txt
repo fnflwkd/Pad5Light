@@ -1,4 +1,5 @@
 DS5Light 장치 설정·진단 / 현재 프로필 저장
+English instructions follow the Korean guide.
 
 DS5Light의 강도는 오디오햅틱 탭에서, 장치 옵션은 출력 설정 탭에서 조절합니다. ?에 마우스를 올리면 설명이 표시됩니다.
 1. 상단 연결 확인·설정 읽기는 현재 프로필을 먼저 표시한 뒤 슬롯과 강도를 읽습니다.
@@ -12,13 +13,43 @@ DS5Light의 강도는 오디오햅틱 탭에서, 장치 옵션은 출력 설정 
 9. 지원 범위: 원본 Studio 1.42.0·1.43.0·1.44.0·1.44.1. 실제 저장 형식 19/20을 확인하며, 지원하지 않는 펌웨어·형식은 기존 설정을 보존하고 쓰기를 차단합니다. 펌웨어를 변경하지 않습니다.
 
 연결 상태 확인은 읽기 전용입니다. Pico 없이도 PC의 캐시된 오디오 장치 목록/최근 처리 통계/ViGEm 연결 상태를 복사할 수 있습니다. 장치를 선택하면 펌웨어/현재프로필/설정 다시 읽기 결과를 추가합니다. PC 큐/처리 통계를 무선 패킷 손실, 실제 진동 지연 또는 품질로 해석하면 안 됩니다.
-작업 스레드 시작 실패는 오류로 표시하고 UI를 복구합니다. 설정·리매핑·Xbox 사전확인에서 공용 장치 잠금 대기는3초로 제한합니다. Windows HID 시스템 호출 자체의 종료시간까지 보장하는 제한은 아닙니다.
+작업 스레드 시작 실패는 오류로 표시하고 UI를 복구합니다. 설정·리매핑·Xbox 사전확인에서 공용 장치 잠금 대기는 3초로 제한합니다. Windows HID 시스템 호출 자체의 종료 시간까지 보장하는 제한은 아닙니다.
 
-오디오 DSP/필터/PortAudio blocking출력은 변경하지 않았습니다.
-실기 확인: 폴링별 실제 입력 보고 주기와 재연결, 5~60분 대기 및 해제안함, 현재 슬롯 저장/이름/다른슬롯 보존, 전원 재연결 후 지속성, 진단 결과/실제 장치 일치, 기존 Xbox 일반진동+오디오햅틱 동시 출력과 품질/CPU/지연.
+이 설정은 오디오 DSP·필터·PortAudio 블로킹 출력 방식을 변경하지 않습니다.
+실제 장치에서 폴링별 입력 보고 주기와 재연결, 5~60분 대기 및 해제 안 함, 현재 슬롯 저장과 이름·다른 슬롯 보존, 전원 재연결 후 지속성, 진단 결과와 실제 장치의 일치 여부를 확인할 수 있습니다. Xbox 일반 진동과 오디오햅틱을 함께 사용할 때의 품질·CPU 사용량·지연은 사용하는 장치에서 확인하세요.
 
 설명은 ? 도움말로 옮겼습니다. 로그 보기/접기로 진단 로그를 펼치거나 접고 로그 복사로 복사할 수 있습니다.
 
 설정 다시 읽기/현재 프로필 저장은 설정 줄에, 연결 상태 확인/로그 보기/복사는 진단 줄에 모았습니다.
 
 현재 프로필에 저장을 누르면 화면의 폴링/대기시간/해제안함/전체강도/오디오햅틱강도/트리거감소 값을 함께 적용하고 저장합니다. 임시 적용을 먼저 누를 필요가 없습니다. 기존 슬롯과 현재 장치 값을 먼저 백업하고 적용 결과를 확인한 뒤 저장합니다. 중간 실패 시 일부 값만 장치에 반영됐을 수 있으므로 다시 읽어 확인하세요. 한 항목을 임시 적용해도 다른 항목의 미적용 편집값은 유지됩니다. 설정 다시 읽기는 장치의 실제 값으로 화면을 새로 읽습니다.
+
+English
+DS5Light device settings, diagnostics and saving the current Studio profile
+
+Select DS5Light in Pad5Light. Adjust strength in Audio haptics and device options in Output settings. Hover over a question mark for help. These controls apply to DS5Dongle-Studio.
+
+Read and adjust settings
+
+1. Select Read device (연결 확인·설정 읽기). The current profile appears first, followed by the slots and strength values.
+2. In the Studio settings row, select 설정 다시 읽기 (Read settings again) to refresh the polling rate, idle timeout and automatic disconnection settings from the device. This replaces the values shown in the editor.
+3. Choose 250 Hz, 500 Hz or 실시간 (Real time) for USB input reports to the PC. The Bluetooth report rate may differ. Real time has no fixed rate. A polling change may require reconnecting USB. Save the current profile before reconnecting.
+4. Set the idle timeout to 5–60 minutes, or select 자동 연결 해제 안 함 (Never disconnect automatically) to disable the timeout.
+5. Use 임시 적용 (Apply temporarily) to test one option. The app applies and reads back just that option, preserving other pending edits. Strength sliders apply when released. These changes leave saved slots untouched and can remain active after you close the app.
+
+Save the current profile
+
+1. Stop audio, close other Studio portals and apply or cancel pending button edits. Keep power and USB connected throughout the save.
+2. Select 현재 프로필에 저장 (Save to current profile) and verify the target slot in the confirmation dialog. This overwrites the entire current slot, keeps its name and leaves other slots unchanged.
+3. The app first backs up the readable slot fields, trigger effects and current device settings under %LOCALAPPDATA%\DS5Light\profile-backups. If the backup fails or the device state changes, the save is blocked. The backup is for troubleshooting and recovery reference. There is no automatic restore button.
+4. Saving applies the displayed polling rate, idle timeout, automatic disconnection setting, overall gain, audio haptics intensity and trigger reduction together. You can skip Apply temporarily. The app checks the applied values, sends the save command once and reads the slot back. If an operation fails partway through, read the settings again to see which changes took effect.
+
+Supported original Studio firmware versions are 1.42.0, 1.43.0, 1.44.0 and 1.44.1. The app checks the actual settings format (19 or 20, depending on firmware) and blocks writes to unsupported firmware or formats. It leaves the firmware unchanged. Check which profile loads and which settings persist after a power cycle on your own device.
+
+Diagnostics
+
+Select 연결 상태 확인 (Check connection) for a read-only check. Even without a Pico, you can copy the cached Windows audio device list, recent processing statistics and ViGEm connection status. Selecting a device adds its firmware, current profile and settings readback. Use 로그 보기 / 접기 to show or hide the log and 로그 복사 to copy it.
+
+PC queue and processing statistics cannot establish wireless packet loss, physical vibration latency or perceived quality. If a worker fails to start, the app reports the error and restores the controls. Settings, remapping and Xbox preflight checks wait up to three seconds for the shared device lock. Windows HID calls can take longer.
+
+These controls leave audio processing, filters and blocking PortAudio output unchanged. Hardware checks include the actual report rate after reconnecting, idle disconnection, saved slot contents and names, power-cycle behavior and agreement between diagnostics and the device. Check Xbox game rumble and audio haptics together on the target device to assess quality, CPU use and latency.

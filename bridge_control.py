@@ -2,11 +2,12 @@
 
 Wire field reference: DS5_Bridge ba839b5104ffb775a4f20a3f5426be98b387c1a8,
 src/companion.cpp build_status/build_device_identity and src/host_bridge.cpp.
-This independent Windows client reads official reports 01/0D only. The reports
-do NOT expose reactive DSP/session/suppress state or firmware queue completion.
+This independent client reads STATUS, IDENTITY and the last command ACK.
+There is no general reactive/session/suppress or queue readback.
 """
 from dataclasses import dataclass, replace
 import ctypes as C
+import hashlib
 from ctypes import wintypes as W
 import os
 import re
@@ -51,6 +52,20 @@ class _Setup(C.Structure):
                 ('value', C.c_ushort), ('index', C.c_ushort), ('length', C.c_ushort)]
 
 
+def _control_open_error(stage, code):
+    # Neither access denied nor a sharing violation identifies the owner.
+    if code == 5:
+        reason = ('동글 제어 접근이 거부됐습니다. 단독 사용 시 Companion 등 제어 앱을 '
+                  '트레이까지 종료하고 다시 찾으세요. 계속되면 연결과 권한을 확인하세요.')
+    elif code == 32:
+        reason = '동글 제어 연결 공유 위반입니다. 단독 사용 시 다른 앱의 연결을 해제하고 다시 찾으세요.'
+    elif code in (2, 3, 1167):
+        reason = '동글 제어 장치를 찾을 수 없습니다. 연결을 확인하고 다시 찾으세요.'
+    else:
+        reason = '동글 제어 연결에 실패했습니다. 장치 연결과 권한을 확인하고 다시 찾으세요.'
+    return OSError(code, f'{stage} · {reason}')
+
+
 class WinUsbReports:
     """Owned WinUSB handle. Partial initialization/failed close remain retryable."""
     def __init__(self, path):
@@ -78,19 +93,18 @@ class WinUsbReports:
         self.winusb.WinUsb_ControlTransfer.argtypes = [C.c_void_p, _Setup, C.c_void_p,
                                                        W.ULONG, C.POINTER(W.ULONG), C.c_void_p]
         self.winusb.WinUsb_ControlTransfer.restype = W.BOOL
-        # No sharing: an already open companion/control owner must be closed by
-        # the user. This is OS-handle exclusion, NOT a firmware producer lease.
+        # Never interrupt a control owner or infer exclusive audio access.
         handle = create(self.path, 0xC0000000, 0, None, 3, 0x40000080, None)
         if handle == C.c_void_p(-1).value:
-            raise OSError(C.get_last_error(), 'Bridge control busy/unavailable; companion을 종료하고 다시 시작하세요')
+            raise _control_open_error('CreateFileW (Bridge control busy/unavailable)', C.get_last_error())
         self.file = handle
         if not self.winusb.WinUsb_Initialize(handle, C.byref(self.usb)):
-            raise OSError(C.get_last_error(), 'Bridge WinUSB initialization failed')
+            raise _control_open_error('WinUsb_Initialize (Bridge WinUSB initialization failed)', C.get_last_error())
         return self
 
     def read(self, report_id):
-        if report_id not in (1, 13) or not self.usb.value:
-            raise ValueError('Only STATUS/DEVICE_IDENTITY reads are allowed')
+        if type(report_id) is not int or report_id not in (1, 3, 13) or not self.usb.value:
+            raise ValueError('Only STATUS/ACK/DEVICE_IDENTITY reads are allowed')
         data = (C.c_ubyte * 64)()
         transferred = W.ULONG()
         # Official GET_REPORT; default control timeout is 5 seconds. A blocked
@@ -125,11 +139,34 @@ class BridgeDeviceState:
     host_output_count: int
     firmware: tuple = (2, 0, 1)
     protocol: tuple = (1, 24)
+    ack_result: int = 0
+    host_report: bytes = bytes(2)
+
+    @property
+    def pair_id(self):
+        # Store neither the Bluetooth address nor a board serial in profiles.
+        return hashlib.sha256((self.board_id + '/' + self.controller_id).encode('ascii')).hexdigest()
+
+
+@dataclass(frozen=True)
+class BridgeInspection:
+    """Volatile observation, never a substitute for another read at open."""
+    pair_id: str
+    revision: int
+    host_output_count: int
+    uptime: int
+    boot_raw: bool
+    last_ack: bytes
+    host_report: bytes = bytes(2)
+
+    def verify(self, fresh):
+        if (replace(self, uptime=fresh.uptime) != fresh or fresh.uptime < self.uptime):
+            raise OSError('Bridge 설정·연결 또는 다른 출력이 변경되었습니다. 다시 찾기로 확인하세요.')
 
 
 def _report(data, report_id):
     if type(data) is not bytes or len(data) != 64 or data[0] != report_id or data[1:5] != b'DS5B':
-        raise ValueError('Invalid Bridge report header/length')
+        raise ValueError('DS5 Bridge 응답 형식이 맞지 않습니다. 펌웨어와 선택한 장치를 확인하세요.')
     if data[5:7] != bytes((1, 24)):
         raise ValueError('현재 Bridge transport는 protocol 1.24만 지원합니다')
     return data
@@ -154,12 +191,12 @@ def parse_device_state(status, identity, *, initial=False):
     if struct.unpack_from('<H', s, 13)[0] != 100 or s[63] != 0:
         raise ValueError('Bridge haptics gain 100%와 Quiet OFF를 수동 설정하세요')
     if s[20] & 0x0F or s[47]:
-        raise ValueError('Bridge test/game HID 출력이 감지되었습니다; 다른 출력을 중지하세요')
+        raise ValueError('Bridge 테스트 또는 게임 HID 출력이 감지되었습니다. 테스트와 게임 진동을 중지하세요.')
     if initial and s[11]:
-        raise ValueError('다른 Bridge 오디오 출력 또는 이전 오디오가 감지되었습니다; 정지 후 다시 시작하세요')
+        raise ValueError('최근 Bridge 오디오가 감지되었습니다. 미러·테스트와 다른 오디오를 멈추고 다시 찾으세요.')
     return BridgeDeviceState(board, address, struct.unpack_from('<H', s, 17)[0],
                              struct.unpack_from('<I', s, 21)[0],
-                             struct.unpack_from('<H', s, 41)[0])
+                             struct.unpack_from('<H', s, 41)[0], ack_result=s[19], host_report=s[39:41])
 
 
 class BridgeControlObserver:
@@ -180,7 +217,7 @@ class BridgeControlObserver:
         matches = [p for p in self._paths()
                    if (self._container(p) or '').lower() == self.container_id.lower()]
         if len(matches) != 1:
-            raise OSError('선택한 오디오 장치와 연결된 Bridge interface를 하나로 확인할 수 없습니다')
+            raise OSError('선택한 출력에 대응하는 DS5 Bridge 제어 연결이 없거나 중복됩니다. 장치를 다시 선택하세요.')
         self.path = matches[0]
         self.reports = self._factory(self.path)  # debt before partial open
         self.reports.open()
@@ -202,12 +239,35 @@ class BridgeControlObserver:
         # Keep mutable charge out of the controller/profile identity comparison.
         return after, second[9:11]
 
-    def check(self):
+    def inspect_start(self):
+        """Confirm only the specific boot invariant of ba839b5, never rev alone.
+
+        companion_init restores defaults and sets command 0 / seq 0 / OK.
+        No valid command has ID 0. A reactive write changes both revision and
+        ACK, even if the 16-bit revision later wraps. This read has no side effect.
+        """
+        before = self.expected
+        if before is None:
+            raise OSError('Bridge control is not open')
+        ack = _report(self.reports.read(3), 3)
+        after = self.check(initial=True)
+        revision, uptime = struct.unpack_from('<HI', ack, 11)
+        if (revision != after.revision or ack[9] != after.ack_result
+                or not before.uptime <= uptime <= after.uptime):
+            raise OSError('Bridge 설정 또는 연결이 조회 중 바뀌었습니다. 다시 찾기를 누르세요.')
+        # A past game report can leave the pad in classic rumble mode even
+        # after "recent" clears. Only skip the check without such history.
+        boot = (revision == 0 and ack[7:11] == bytes(4) and not any(ack[17:])
+                and not after.host_output_count and not any(after.host_report))
+        return BridgeInspection(after.pair_id, revision, after.host_output_count, after.uptime, boot,
+                                ack[7:11], after.host_report)
+
+    def check(self, *, initial=False):
         if self.reports is None or self.expected is None:
             raise OSError('Bridge control is not open')
-        actual, battery = self._read()
+        actual, battery = self._read(initial=initial)
         if replace(self.expected, uptime=actual.uptime) != actual or actual.uptime < self.expected.uptime:
-            raise OSError('Bridge 설정·장치·연결 또는 다른 출력이 변경되었습니다; 명시적으로 다시 시작하세요')
+            raise OSError('Bridge 설정·장치·연결 또는 다른 출력이 변경되었습니다. 다시 찾기로 확인하세요.')
         self.expected = actual
         self.battery_source = battery
         return actual
