@@ -22,6 +22,7 @@ from rumble_diagnostics import FaultWriter
 from xinput_diagnostics import XInputDiagnostics
 from unified_desktop import DesktopResources
 from shutdown_cleanup import ShutdownTrace, shutdown_phase
+from translations import EN
 from unified_session import UnifiedSession
 from unified_bridge_backend import BRIDGE_WAITING
 from bridge_discovery import BridgeAutoScan, BridgeDiscovery
@@ -108,7 +109,7 @@ class UnifiedApp(App):
         # through the original explicit button, and during a DS5 engine start.
         super().__init__(root, studio_auto_read=False, enumerate_devices=enumerate_devices,
                          auto_tasks=auto_tasks, settings_dir=directory)
-        root.title('Pad5Light 1.4.6 · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
+        root.title('Pad5Light 1.4.7 · Studio / Bridge / XInput / SwitchLight / APEX 6 Pro')
         self.start_button.pack_forget()
         self.stop_button.pack_forget()
         self.studio_window.device.configure(width=23)
@@ -121,6 +122,7 @@ class UnifiedApp(App):
         self.bridge_scan = None
         self._bridge_auto = BridgeAutoScan()
         self._bridge_launch = self._bridge_failure = self._bridge_prompt = None
+        self._apex_mix_launch = None
         self.bridge_panel = BridgeSettingsPanel(self.tabs, on_change=self.schedule_session,
                                                 on_refresh=self.refresh_bridge if enumerate_devices and auto_tasks else None,
                                                 companion=self.output_store.value['bridge_companion'],
@@ -155,7 +157,10 @@ class UnifiedApp(App):
         self.quick_values, self.quick_scales, self.quick_labels = {}, {}, {}
         for key, title, lo, hi in (('haptics_gain', '햅틱 전체 강도 (Gain)', 1, 2),
                                     ('intensity', '오디오햅틱 감도 (Intensity)', 0, 200)):
-            ttk.Label(left, text=title,style='Sub.TLabel').pack(anchor='w', pady=(12, 3))
+            caption = ttk.Label(left, text=title, style='Sub.TLabel')
+            caption.pack(anchor='w', pady=(12, 3))
+            if key == 'haptics_gain':
+                self.quick_gain_title = caption
             line = ttk.Frame(left); line.pack(fill='x')
             value = self.quick_values[key] = tk.DoubleVar(master=root, value=lo)
             scale = self.quick_scales[key] = ttk.Scale(line, from_=lo, to=hi, variable=value,
@@ -333,9 +338,34 @@ class UnifiedApp(App):
     def _transport_message(self, *_args):
         text = self.status.get().replace('\n', ' · ')
         limit = 50 if self.root.winfo_width()<960 else 90
-        shown = text[:limit] + ('… 진단 및 로그에서 상세 확인' if len(text)>limit else '')
+        more = '… 진단 및 로그에서 상세 확인' if LANGUAGE == 'ko' else '… Details in Diagnostics (진단 및 로그)'
+        shown = text[:limit] + (more if len(text)>limit else '')
         if self.transport_message.get()!=shown:
             self.transport_message.set(shown)
+
+    def _output_error(self, state):
+        # Describe the failed launch, even if another output has since been selected.
+        if state.phase == 'cleanup_failed' and state.owner_mode == 'apex6pro':
+            action = ('APEX 정리 미완료 · 원래 패드를 확인하고 정리 재시도를 누르세요. 정리가 끝날 때까지 다른 출력을 시작하지 마세요.'
+                      if LANGUAGE == 'ko' else
+                      'APEX cleanup incomplete. Check the original controller and use Retry cleanup (정리 재시도). '
+                      'Keep all outputs stopped until cleanup finishes.')
+        elif state.phase == 'error' and state.generation == self._apex_mix_launch:
+            action = ('APEX 혼합 출력 정지 · 아래 오류 원인과 다른 햅틱 앱의 점유를 확인하세요. '
+                      '전체 정지 후 정리가 끝나면 출력 설정에서 게임 기본 진동 혼합을 끄고 오디오만 시작할 수 있습니다.'
+                      if LANGUAGE == 'ko' else
+                      'APEX mixed output stopped. Check the error below and any other haptics apps. '
+                      'Use Stop All (전체 정지). After cleanup, uncheck Mix game rumble in output settings '
+                      'and start again for audio only.')
+        else:
+            return state.error
+        if LANGUAGE == 'en':
+            # Translate known receiver replies, retaining the exact failure
+            # and any following cleanup errors for diagnostics.
+            reason = EN.get(state.error.partition('\n')[0])
+            if reason:
+                action = reason + ' ' + action
+        return action + '\n' + state.error
 
     def _quick_locked(self, state):
         return (state.owner_mode not in (None, state.selected)
@@ -425,7 +455,15 @@ class UnifiedApp(App):
             self.status.set('강도 곡선 지수는 0.25~4.0입니다. 이전 값을 유지합니다.')
 
     def _strength_help(self):
-        if self.coordinator.snapshot().selected == 'ds5bridgelight':
+        selected = self.coordinator.snapshot().selected
+        if selected == 'apex6pro':
+            return ('Gain과 Intensity, 강도 곡선과 그립 보정은 오디오 햅틱에만 적용됩니다. '
+                    '혼합을 켜면 게임 기본 진동을 그 뒤에 더합니다. '
+                    '혼합 출력을 멈추려면 전체 정지를 누르세요.' if LANGUAGE == 'ko' else
+                    'Gain, Intensity, the curve and grip boost affect audio haptics only. '
+                    'With mixing enabled, game rumble is added afterwards. '
+                    'Use Stop All to end mixed output.')
+        if selected == 'ds5bridgelight':
             boost = '켜짐' if self.bridge_panel.gain_boost.get() else '꺼짐'
             return ('Gain은 PC 출력 강도, Intensity는 오디오햅틱 감도입니다. 실행 중에도 조절할 수 있습니다.\n\n'
                     f'Gain 130% 초과 보강 · {boost}\nMix에서 Native 기여도가 0%일 때만 적용됩니다. '
@@ -688,8 +726,10 @@ class UnifiedApp(App):
     def _show_route(self):
         if not self._integrated_ready:
             return
-        route = ROUTES[self.coordinator.snapshot().selected]
         selected = self.coordinator.snapshot().selected
+        route = ROUTES[selected]
+        gain_title = '오디오 햅틱 강도 (Gain)' if LANGUAGE == 'ko' else 'Audio haptics gain'
+        self.quick_gain_title.configure(text=gain_title if selected == 'apex6pro' else '햅틱 전체 강도 (Gain)')
         # Selection makes settings available before Start. Changing tabs never
         # starts output or discards the independent saved values.
         for mode, panel in self.output_panels.items():
@@ -1001,11 +1041,14 @@ class UnifiedApp(App):
                     request = DefaultDeviceRequest(detector)
             accepted = self.coordinator.switch(state.selected, settings, channel_request=request)
             if accepted:
-                self._bridge_launch = self.coordinator.snapshot().generation if bridge else None
+                generation = self.coordinator.snapshot().generation
+                self._bridge_launch = generation if bridge else None
+                self._apex_mix_launch = generation if settings.get('game_rumble_mix') else None
                 self._bridge_failure = None
                 self._status_key = None
                 self.engine = self.coordinator.ds5_engine
         except Exception as exc:
+            self._apex_mix_launch = None
             self.coordinator.set_start_barrier(False, str(exc))
             if bridge:
                 self._bridge_launch = self.coordinator.snapshot().generation
@@ -1041,6 +1084,8 @@ class UnifiedApp(App):
         previous = self.coordinator.snapshot().generation
         self.coordinator.stop()
         stopped = self.coordinator.snapshot()
+        if getattr(self, '_apex_mix_launch', None) == previous:
+            self._apex_mix_launch = stopped.generation
         if getattr(self, '_bridge_launch', None) == previous:
             self._bridge_launch = stopped.generation
         if getattr(self, '_bridge_failure', None) == previous:
@@ -1101,7 +1146,8 @@ class UnifiedApp(App):
             key = (state.phase, state.active, state.error, state.message, self.resources.error, self.resources.pending, discovery_error)
             if key != self._status_key:
                 message = tr('오디오 입력 대기 · 재생 시 자동 처리') if _bridge_waiting(state) else state.message
-                self.status.set(self.resources.error or discovery_error or state.error or ('DS5 보조 출력·장치 작업 종료를 확인하고 있습니다.' if self.resources.pending else message))
+                self.status.set(self.resources.error or discovery_error or self._output_error(state) or
+                                ('DS5 보조 출력·장치 작업 종료를 확인하고 있습니다.' if self.resources.pending else message))
                 self._status_key = key
                 self.last_render = None
             self.render()
@@ -1256,6 +1302,9 @@ class UnifiedApp(App):
             if boost != document.get('bridge_gain_boost', True):
                 document['bridge_gain_boost'] = boost
             for mode, panel in self.hid_panels.items():
+                if mode == 'apex6pro':
+                    # The panel omits this field when the user switches mixing off.
+                    document[mode].pop('game_rumble_mix', None)
                 document[mode].update(panel.document())
             self.output_store.save(document)
         except Exception as exc:
@@ -1309,7 +1358,7 @@ class UnifiedApp(App):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Pad5Light 1.4.6 · Studio / Bridge / XInput')
+    parser = argparse.ArgumentParser(description='Pad5Light 1.4.7 · Studio / Bridge / XInput')
     parser.add_argument('--settings-dir', type=Path, help='Isolated settings directory')
     parser.add_argument('--self-test', type=Path, metavar='REPORT_JSON')
     parser.add_argument('--gui-smoke', action='store_true')

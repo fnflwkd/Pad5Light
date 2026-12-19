@@ -1,7 +1,7 @@
 """Read-only battery card. Wireless device reports come from validated owners.
 
 No Tk callbacks, HID traffic or new polling loops on the output path. See
-docs/ui-preview/README.md for protocol sources and limitations.
+SOURCES.md for protocol sources and limitations.
 """
 from dataclasses import dataclass
 import queue
@@ -46,7 +46,10 @@ def from_report(mode, value):
         elif mode == 'apex6pro':
             level = value & 15
             if level <= 10:
-                return Reading(f'{level}/10', charging if value >> 4 else using, level, 10)
+                # Flydigi k6 chargingStatus is an enum, not a truth value.
+                detail = {0: using, 1: charging, 2: _text('완충', 'Full')}.get(
+                    value >> 4, _text('충전 상태 미확인', 'Power unknown'))
+                return Reading(f'{level}/10', detail, level, 10)
     return Reading()
 
 

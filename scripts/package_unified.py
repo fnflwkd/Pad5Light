@@ -77,7 +77,7 @@ def package(folder):
         'See docs/USER_GUIDE_EN.md in Pad5Light-source.zip.\n',
         encoding='utf-8')
     (folder / 'MODIFICATIONS.txt').write_text(
-        'Pad5Light 1.4.6 (formerly DS5Light), 2026-12-19.\n'
+        'Pad5Light 1.4.7 (formerly DS5Light), 2026-12-20.\n'
         'Added Companion support, USB mode discovery, Bridge gain boost and input waiting.\n'
         'Added dark mode, a bilingual language menu and automatic capture channel selection.\n'
         'Updated the Tk dashboard, remap and input-test views, contextual help, and battery display.\n'
@@ -90,7 +90,12 @@ def package(folder):
         'Bridge reuses caller-stepped capture/pipeline on its own worker and adds a live host renderer.\n'
         'Companion controls remapping and device configuration. Confirm the audio target before starting.\n'
         'Host cleanup failures retain ownership; firmware/BT tail remains unverified. No fake default.\n'
-        'Game-input acquisition and Flydigi trigger transport are not implemented.\n'
+        'APEX 6 Pro, PBZ, ZZZ and EVA Rei use the dedicated receiver. Experimental game\n'
+        'rumble mixing defaults to on for new settings and APEX reset. Older profiles keep\n'
+        'their previous choice. Grip boost now reaches 300%. Game reports and waveform\n'
+        'output use the openflydigi references credited in SOURCES.md. Windows hardware\n'
+        'validation is pending. XInput audio mode does not mix game rumble. Flydigi trigger\n'
+        'control is not included.\n'
         'Hardware checks of the Bridge update do not cover every device or this final package.\n'
         'Development addition 2026-12-03: Switch Bluetooth frequency/amplitude output and\n'
         'APEX 6 Pro dedicated-receiver grip waveform output reuse the PC capture and DSP.\n'
@@ -176,7 +181,7 @@ def portable(folder):
     allowed.update(p.relative_to(ROOT).as_posix() for p in tree_files(ROOT / 'studio-presets'))
     if {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()} != allowed:
         raise RuntimeError('Unexpected portable inventory; use a fresh build folder')
-    target = folder.parent / 'Pad5Light-1.4.6-Windows-x64.zip'
+    target = folder.parent / 'Pad5Light-1.4.7-Windows-x64.zip'
     # Keep the previous verified ZIP intact through compression and CRC checks.
     with tempfile.TemporaryDirectory(dir=target.parent, prefix='pad5-zip-') as staging:
         pending = Path(staging) / target.name

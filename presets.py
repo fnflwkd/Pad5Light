@@ -56,6 +56,23 @@ def game_channel_preference(item):
     return item['channels'] if item['scope'] == 'process' else 0
 
 
+def apex_requires_new_reader(profile):
+    """1.4.6 rejects boosts over 200% and drops edition IDs on live restore."""
+    # Validated standard targets (including 0x96) have no model field.
+    return profile['grip_boost'] > 200 or 'model' in (profile['output_device'] or {})
+
+
+def _has_extended_apex_slot(slots):
+    # Unlike live settings, 1.4.6 rejects the entire slot file for an
+    # unknown field in one output snapshot, even an explicit false.
+    for item in slots:
+        if item and 'outputs' in item:
+            profile = item['outputs']['apex6pro']
+            if 'game_rumble_mix' in profile or apex_requires_new_reader(profile):
+                return True
+    return False
+
+
 def backup_settings_version(path, source, version, *, preserve_conflicts):
     """Keep the original bytes before upgrading a session or a set of slots."""
     check_settings_source(path, source)
@@ -84,6 +101,7 @@ class PresetStore:
         self.error = None
         self._source = None
         self._version = None
+        self._extended_apex = False
         try:
             if self.path.exists():
                 self._source = self.path.read_bytes()
@@ -95,6 +113,7 @@ class PresetStore:
                         validate(item, allow_outputs=doc['version'] >= 6, allow_game_channels=doc['version'] >= 7)
                 self.slots = doc['slots']
                 self._version = doc['version']
+                self._extended_apex = _has_extended_apex_slot(self.slots)
         except Exception as exc:
             self.error = str(exc) or type(exc).__name__
 
@@ -114,7 +133,8 @@ class PresetStore:
         payload = json.dumps({'version': version, 'slots': slots}, ensure_ascii=False, indent=2)
         raw = payload.replace('\n', os.linesep).encode('utf-8')
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self._version is not None and self._version < version:
+        extended = _has_extended_apex_slot(slots)
+        if self._version is not None and (self._version < version or (extended and not self._extended_apex)):
             backup_settings_version(self.path, self._source, self._version, preserve_conflicts=version >= 6)
         name = None
         try:
@@ -127,6 +147,7 @@ class PresetStore:
             self._source = raw
             self._version = version
             self.slots = slots
+            self._extended_apex = extended
         finally:
             if name and Path(name).exists():
                 Path(name).unlink()

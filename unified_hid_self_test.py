@@ -34,6 +34,9 @@ class _PcmStream:
         self.late_packet_read = False
         self.closed = False
 
+    def is_active(self):
+        return not self.closed
+
     def get_read_available(self):
         if not self.data:
             self.at_end.set()

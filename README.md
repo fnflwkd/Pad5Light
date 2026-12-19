@@ -1,50 +1,114 @@
-# Pad5Light 1.4.6
+# Pad5Light
 
-![Pad5Light](assets/pad5/banner.png)
+**[Windows용 다운로드](https://github.com/fnflwkd/Pad5Light/releases/latest)**　·　[English](README_EN.md)　·　[사용 설명서](docs/USER_GUIDE_KO.md)　·　[업데이트 내역](CHANGELOG.md)
 
-[English](README_EN.md) · [다운로드](https://github.com/fnflwkd/Pad5Light/releases/tag/v1.4.6) · [사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정](SETUP_KO.md) · [업데이트](CHANGELOG.md)
+게임에서 총을 쏠 때는 패드가 울리는데, 바로 옆에서 폭발이 일어나도 아무 느낌이 없는 경우가 있죠. Pad5Light는 게임 소리를 실시간으로 분석해 발소리, 총성, 엔진음에 맞춰 패드를 울립니다. 게임이 자체 진동을 지원하지 않아도 쓸 수 있습니다.
 
-게임 소리를 컨트롤러 진동으로 전달하는 Windows 프로그램입니다. 기존 DS5Light에서 이름을 바꾸고 여섯 가지 출력 모드를 통합했습니다.
+DualSense와 Studio 동글로 시작한 **DS5Light**에 Bridge, XInput, Switch 호환 패드, APEX 6 Pro 출력을 더했습니다. 예전부터 Studio를 쓰셨다면 **DS5Light**를 선택하세요. 기존 동글 프로필을 그대로 쓸 수 있습니다.
 
-**DS5 Bridge Companion**의 버튼 리맵과 Pad5Light 오디오햅틱을 함께 쓸 수 있습니다. 다크 모드와 스테레오·5.1·7.1 자동 감지도 추가했습니다.
+> **1.4.7에서 달라진 점**
+>
+> APEX 6 Pro 표준판과 PBZ·ZZZ·EVA Rei에서 게임 기본 진동과 오디오햅틱을 함께 쓸 수 있습니다. 그립 진동 보정은 최대 300%까지 올릴 수 있습니다. [믹스 모드 설정하기](#apex-6-pro)
 
-일반 창 왼쪽 아래 또는 좁은 창 상단의 **Language / 언어**에서 **한국어**나 **English**를 선택한 뒤 앱을 다시 실행하세요.
+## 처음 시작하기
 
-## 출력 선택
+1. [최신 릴리스](https://github.com/fnflwkd/Pad5Light/releases/latest)의 **Assets**에서 `Pad5Light-1.4.7-Windows-x64.zip`을 받으세요. **Source code**는 개발용입니다.
+2. 새 폴더에 압축을 모두 풀고 **Pad5Light.exe**를 실행하세요. `_internal` 폴더는 실행 파일과 같은 곳에 두세요.
+3. 아래 표에서 패드와 연결 방식에 맞는 출력을 찾고 **출력 설정**에서 장치를 선택하세요.
+4. 게임 소리는 평소처럼 스피커나 헤드셋으로 들으세요. Pad5Light에서 **장치 전체** 또는 **선택한 게임만**을 고르고 **시작**을 누르세요. Bridge를 쓰신다면 [Companion 설정](#bridge)부터 확인하세요.
 
-| 출력 | 대상 |
+**Windows 10·11 64비트**에서 사용할 수 있습니다. 진동을 멈추려면 **전체 정지**를 누르거나 Pad5Light 창에서 **Esc**를 누르세요. 다른 패드로 바꿀 때도 먼저 출력을 멈추세요.
+
+## 내 패드에 맞는 출력 찾기
+
+| 사용 중인 장치 | Pad5Light에서 고를 출력 | 연결 방법 |
+|---|---|---|
+| DualSense + DS5Dongle-Studio | [DS5Light](#studio) | Studio 동글과 페어링 |
+| DualSense + DS5 Bridge | [DS5BridgeLight](#bridge) | Bridge 동글과 페어링 |
+| Xbox 호환 패드, APEX 5, VADER 5 Pro 등 | [XInputLight](#xinputlight) | Windows에서 XInput 진동이 되는 연결 |
+| 선형 모터가 달린 Switch Pro 호환 패드 | [SwitchLight · 리니어](#switchlight) | Switch 모드로 Bluetooth 연결 |
+| 회전 모터가 달린 Switch Pro 호환 패드 | [SwitchLight · 로터리](#switchlight) | Switch 모드로 Bluetooth 연결 |
+| Flydigi APEX 6 Pro 및 지원 에디션 | [APEX 6 Pro](#apex-6-pro) | 전용 2.4 GHz 동글 |
+
+한 번에 한 가지 출력만 사용합니다. 같은 패드라도 연결 방식에 따라 쓸 수 있는 기능이 달라집니다. 예를 들어 APEX 6 Pro에서 게임 기본 진동까지 섞으려면 전용 동글을 연결하고 **APEX 6 Pro**를 선택하세요.
+
+## 어떤 소리에 진동할지 고르기
+
+**게임 소리에만 반응하게 하려면** 게임을 먼저 실행하세요. 출력을 멈춘 상태에서 **선택한 게임만 → 새로고침**을 누르고 런처 대신 실제 게임 실행 파일을 고르세요. 디스코드 통화나 브라우저에서 재생하는 음악을 빼고 싶을 때 유용합니다. Windows 빌드 20348 이상이 필요합니다.
+
+**스피커나 헤드셋에 들리는 소리를 모두 쓰려면** **장치 전체**를 고르세요. 일반 Windows 10에서는 이 방식으로 시작하세요. 알림음이나 다른 앱의 소리에도 패드가 반응할 수 있습니다.
+
+채널 설정은 **자동 선택 (권장)**으로 두면 시작할 때마다 스테레오·5.1·7.1 형식을 확인합니다. 소리의 방향이 어색하거나 일부 효과가 빠지면 게임의 오디오 설정을 확인하고, 출력을 멈춘 뒤 채널을 직접 지정해 보세요.
+
+## 손에 맞게 진동 조절하기
+
+발소리가 들리다가 총성이 터지는 짧은 장면을 반복해 보세요. 한 번에 한 항목씩 바꾸면 차이를 느끼기 쉽습니다.
+
+| 이렇게 느껴질 때 | 먼저 바꿔 볼 설정 |
 |---|---|
-| Studio / DS5Light | DS5Dongle-Studio + DualSense. 기존 Studio 기능 사용 |
-| Bridge / DS5BridgeLight | DS5_Bridge + DualSense. [필수 설정](docs/USER_GUIDE_KO.md#bridge) 확인 |
-| XInput / XInputLight | XInput 진동 지원 컨트롤러. 우선 대상: Flydigi APEX 5 / VADER 5 Pro의 2.4GHz 연결 |
-| SwitchLight · 리니어 / 로터리 | Bluetooth로 연결한 Switch Pro 호환 패드. 모터 종류에 맞게 선택 |
-| APEX 6 Pro | 표준 모델 전용 수신기 |
+| 대사나 배경 음악이 나오는 내내 패드가 울려요 | **PC 억제 필터**를 켜고 억제 강도를 조금씩 올리세요. 새 설정은 55%에서 시작합니다. |
+| 작은 효과는 괜찮은데 전체적으로 약해요 | **Gain**을 올려 전체 강도를 높이세요. |
+| 소리에서 만들어지는 진동만 줄이고 싶어요 | **Intensity**를 낮추세요. |
+| 폭발은 충분히 강한데 발소리는 잘 안 느껴져요 | **강도 곡선 지수**를 낮춰 보세요. 반대로 잔진동이 많으면 높이세요. XInputLight, SwitchLight 두 모드, APEX 6 Pro에서 조절할 수 있습니다. |
 
-- 한 번에 하나의 출력을 사용하고, 출력별 설정을 따로 보존합니다.
-- XInput, SwitchLight 두 모드, APEX 6 Pro에서는 강도 곡선을 실시간 조절할 수 있습니다.
-- 게임별 캡처에는 Windows 빌드 20348 이상이 필요합니다. 일반 Windows 10에서는 장치 전체를 선택하세요.
-- XInput용 게임 기본 진동 혼합과 Flydigi 전용 트리거 제어는 아직 지원하지 않습니다.
+PC 억제 필터를 꺼도 소리로 만든 진동은 계속됩니다. 잠시 쉬고 싶을 때는 **전체 정지**를 쓰세요.
 
-## 시작하기
+## 패드별 설정
 
-1. 배포 ZIP 전체를 새 폴더에 풀고 **Pad5Light.exe**를 실행합니다.
-2. 출력 방식과 장치, 오디오 입력을 선택합니다.
-3. **시작**을 누르고 실제 활성 상태를 확인합니다. **전체 정지** 또는 **Esc**로 중단합니다.
+### APEX 6 Pro
 
-Windows 10/11 x64용입니다. `_internal` 폴더를 삭제하거나 실행 파일만 따로 이동하지 마세요. Studio를 처음 사용한다면 [동글·슬롯·필터 설정 안내](SETUP_KO.md)를 먼저 읽으세요. Xbox 호환 모드는 프로그램의 추가 드라이버 설치 안내를 따릅니다.
+표준판과 **팬텀 블레이드 제로(PBZ)**, **젠레스 존 제로(ZZZ)**, **에반게리온 아야나미 레이(EVA Rei)** 에디션을 지원합니다. 전용 2.4 GHz 동글이 필요합니다. 일반 APEX 6, 유선 USB, Bluetooth 연결은 이 출력에 해당하지 않습니다.
 
-## 화면과 게임별 프리셋
+1. Space Station의 전역 설정과 게임별 설정에서 **X-Haptics**를 끄세요.
+2. **APEX 6 Pro → 출력 설정 → 장치 새로고침**에서 모델명과 식별 번호 끝자리를 보고 수신기를 선택하세요.
+3. 게임 안에서 진동을 켜고 **게임 기본 진동 혼합 (실험)**을 체크하세요. 게임이 보내는 충격에 소리로 만든 진동이 더해집니다. 소리로만 진동을 만들려면 체크를 해제하세요.
 
-출력 모드를 고른 뒤 오디오햅틱에서 강도를, 출력 설정에서 장치별 옵션을 조절하세요. ?에 마우스를 올리면 설명이 나옵니다. DS5Light의 리매핑 탭에서 버튼, 스와이프, 입력 테스트를 이용하고 오른쪽 위에서 Xbox 호환 모드를 켜거나 끌 수 있습니다.
+**새 설정에서는 믹스 모드가 켜집니다.** 업데이트한 경우 저장된 설정과 게임 슬롯을 그대로 불러옵니다. 이전 버전에 혼합 항목이 없었다면 꺼져 있으니 직접 체크하세요. **Audio Haptics 및 혼합 기본값 복원**을 누르면 이 출력의 오디오 설정도 초기화됩니다.
 
-왼쪽 배터리 표시는 장치가 유효한 정보를 제공할 때만 갱신됩니다. XInput은 잔량 단계로 표시하며 SwitchLight는 출력 시작 시 확인합니다. 정보가 없을 때 표시되는 대시는 방전을 뜻하지 않습니다.
+그립 진동 보정은 기본 **150%**입니다. 작은 효과와 큰 충격의 차이를 살리고 싶다면 100%, 힘이 부족하면 200%부터 비교하세요. 최대 300%까지 높일 수 있지만 배경 진동도 커집니다.
 
-새 설정의 PC 억제 필터는 켜짐 55%입니다. 기존에 저장한 꺼짐 설정도 유지됩니다. 게임별 프리셋에는 선택 모드와 Bridge, XInput, SwitchLight 두 모드, APEX 6 Pro의 장치·출력 설정·강도 및 지원하는 곡선이 함께 저장됩니다. DS5Light는 조회한 강도와 설정을 PC에 보관합니다. 게임 프리셋을 불러와도 Studio에 자동 기록되지 않습니다.
+에디션 지원과 믹스 모드는 실험 기능입니다. 패드로 들어오는 진동은 게임별로 구분되지 않습니다. 혼합이 시작되지 않으면 **전체 정지**를 누르고, 정리가 끝난 뒤 혼합을 해제해 오디오만으로 시작하세요. [연결 문제와 1.4.6으로 돌아가는 방법](docs/USER_GUIDE_KO.md#apex-6-pro)
 
-## 안내
+### Studio
 
-[장치 설정](DEVICE_SETTINGS_KO.txt) · [버튼 리매핑](REMAPPING_KO.md) · [Xbox 호환 모드](XBOX_KO.txt)
+**DS5Dongle-Studio**를 처음 쓴다면 [Studio 설정 안내](SETUP_KO.md)를 따라 동글에 프로필을 저장하세요. 배포 ZIP의 `studio-presets` 폴더에 두 가지 예시가 있습니다. 기존 프로필은 먼저 백업하세요.
 
-[사용 설명서](docs/USER_GUIDE_KO.md) · [Studio 설정값과 설정법](SETUP_KO.md) · [업데이트 내역](CHANGELOG.md)
+- **Audio Haptics**는 게임 소리로 진동을 만들 때 사용합니다.
+- **DS Native**는 게임이 제공하는 DualSense 햅틱으로 돌아갈 때 사용합니다. Pad5Light를 정지한 뒤 Studio에서 해당 슬롯을 활성화하세요.
 
-무료 이용·수정·무료 재배포 조건은 [라이선스](LICENSE.txt)를 따릅니다. 제3자 구성요소의 원래 라이선스와 고지는 유지됩니다. [출처](SOURCES.md)
+**리매핑** 탭에서는 버튼에 다른 동작을 지정하고, 터치패드 좌우 클릭과 스와이프를 따로 설정할 수 있습니다. 입력 테스트로 결과를 확인하세요. 게임이 Xbox 패드만 인식한다면 **Xbox 호환 모드**를 사용해 보세요. 필요한 드라이버는 앱에서 설치를 안내합니다.
+
+[동글 설정과 저장](DEVICE_SETTINGS_KO.txt) · [버튼·스와이프·자이로 설정](REMAPPING_KO.md) · [Xbox 호환 모드](XBOX_KO.txt)
+
+### Bridge
+
+**DS5 Bridge Companion**에서 쓰던 버튼 배치를 유지한 채 Pad5Light로 오디오햅틱을 만들 수 있습니다. 처음에는 **Companion 병용**이 선택됩니다. 일반 DualSense 기준입니다.
+
+| Companion 설정 | 권장값 |
+|---|---|
+| Haptics Enabled | 켜짐 |
+| Haptics gain | 100% |
+| Audio Haptics / Reactive | 꺼짐 |
+| Controller Quiet | 꺼짐 |
+
+게임 진동과 트리거 효과를 끄고 미러링이나 Trigger Lab 미리보기를 중지하세요. Windows에서 Bridge 스피커를 사용 가능한 상태로 두되, 게임 소리는 원래 스피커나 헤드셋으로 들으세요. Pad5Light에서 **USB 모드와 출력 장치**를 확인하고 **확인 후 시작**을 누르세요. 강도는 Pad5Light의 Gain으로 조절합니다.
+
+Companion 없이 쓸 때는 **단독**을 선택하세요. [지원 펌웨어·USB 모드와 연결 방법](docs/USER_GUIDE_KO.md#bridge)
+
+### XInputLight
+
+Windows에서 XInput 진동을 지원하는 패드의 두 모터를 사용합니다. APEX 5와 VADER 5 Pro는 전용 2.4 GHz 동글로 연결하세요. 패드를 다시 연결한 뒤 다른 패드가 울리면 XInput 슬롯 번호를 확인하세요. 이 모드에서는 게임 기본 진동 혼합과 Flydigi 전용 트리거 제어를 지원하지 않습니다.
+
+### SwitchLight
+
+패드를 Switch 모드로 바꾸고 Windows의 Bluetooth 설정에서 연결하세요. 제조사 사양에 따라 **리니어** 또는 **로터리**를 선택합니다. 두 모드 모두 게임 소리로 진동을 만듭니다. 호환 패드에 따라 진동의 세기와 표현이 다를 수 있습니다.
+
+## 게임마다 설정 바꿔 쓰기
+
+레이싱 게임에서는 엔진음이 계속 울리지 않도록 억제 강도를 높이고, 액션 게임에서는 작은 효과가 잘 느껴지게 곡선을 조절해 보세요. 각각 다른 **게임 프리셋** 슬롯에 저장한 뒤 **연결 설정**에서 게임 실행 파일과 연결할 수 있습니다. 슬롯을 불러오면 출력 방식과 각 출력의 설정도 함께 바뀝니다. Studio 동글에 프로필을 저장하는 작업은 별도입니다.
+
+- **배터리**는 패드가 알려 주는 값만 표시합니다. 대시는 잔량을 읽지 못했다는 뜻입니다.
+- **다크 모드**는 켜는 즉시 적용됩니다. **Language / 언어**에서 한국어나 English를 고르면 다음 실행부터 바뀝니다. 창이 좁을 때는 상단 메뉴를 열어 보세요.
+- **진동이 끊기면** 해당 출력의 [오류 로그 내보내기](docs/USER_GUIDE_KO.md#switchlight--apex-6-pro)를 확인하세요. [문제를 제보할 때](https://github.com/fnflwkd/Pad5Light/issues) 패드 모델, 연결 방법, 게임 이름과 함께 버튼 입력도 끊겼는지 알려 주세요.
+
+[전체 사용 설명서](docs/USER_GUIDE_KO.md) · [소스 빌드](docs/BUILD_PAD5LIGHT.md) · [라이선스](LICENSE.txt) · [출처와 제3자 고지](SOURCES.md)

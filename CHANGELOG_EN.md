@@ -2,6 +2,16 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.7 — 2026-12-20
+
+- Improved APEX 6 Pro receiver handling and added the Phantom Blade Zero (PBZ), Zenless Zone Zero (ZZZ) and Evangelion Ayanami Rei (EVA Rei) editions.
+- Added **game rumble mixing**. Feel the game's own vibration alongside audio haptics. Mixing starts on for new setups. Upgrades keep your existing choice.
+- Refined subtle effects and reduced missed short pulses and interruptions.
+- Raised the maximum grip boost from 200% to **300%**.
+- Fixed other connection and settings issues.
+
+Edition support and mixing are experimental. Select your receiver in **APEX 6 Pro → Output settings** and check **Mix game rumble (experimental)**. Back up your game presets before updating if you may need to return to 1.4.6.
+
 ## Pad5Light 1.4.6 — 2026-12-19
 
 ### 1. DS5BridgeLight and DS5 Bridge Companion

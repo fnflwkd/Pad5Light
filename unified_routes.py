@@ -53,7 +53,7 @@ ROUTES = {
     'apex6pro': OutputRoute(
         'APEX 6 Pro · 전용 수신기',
         'PC 억제 → PC Studio 유래 DSP → APEX 6 Pro 그립 파형',
-        'APEX 6 Pro 표준 모델의 전용 수신기를 연결하고 장치를 선택하세요.\n'
+        'APEX 6 Pro(표준·PBZ·ZZZ·EVA Rei)의 전용 수신기를 연결하고 장치를 선택하세요.\n'
         'Space Station의 실시간 진동 출력을 끈 뒤 시작하세요. 그립 선형 모터 출력은 실기 미검증입니다.'),
 }
 

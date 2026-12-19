@@ -163,7 +163,7 @@ class Dashboard:
         self.language_menu=tk.Menu(self.language_button,tearoff=0)
         self.language_button.configure(menu=self.language_menu)
         self.language_button.pack(side='left',padx=2,pady=4)
-        ttk.Label(tools,text='1.4.6',style='Muted.TLabel',font=(FONT,-12)).pack(side='right',padx=2)
+        ttk.Label(tools,text='1.4.7',style='Muted.TLabel',font=(FONT,-12)).pack(side='right',padx=2)
         help_label='연결 · 도움말' if LANGUAGE=='ko' else 'Help'
         self.small_tools=ttk.Menubutton(side,text=help_label+'   '+LANGUAGE_LABEL,style='Language.TMenubutton')
         self.menu=menu=tk.Menu(self.small_tools,tearoff=0)

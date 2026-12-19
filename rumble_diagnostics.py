@@ -30,7 +30,8 @@ def describe_error(exc):
     while tb:
         code = tb.tb_frame.f_code
         module = tb.tb_frame.f_globals.get('__name__','')
-        if module in ('switch_haptics','apex_haptics','hid_haptics_backend','xinput_capture',
+        if module in ('switch_haptics','apex_haptics','apex_rumble','apex_rumble_protocol',
+                      'apex_game_mix','hid_haptics_backend','xinput_capture',
                       'studio_pipeline','studio_runtime','process_capture'):
             stack.append(f'{module}.{code.co_name}:{tb.tb_lineno}')
             if safe is None and text in code.co_consts and len(text) <= 160:

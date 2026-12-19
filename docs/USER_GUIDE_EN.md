@@ -1,4 +1,4 @@
-# Pad5Light 1.4.6 user guide
+# Pad5Light 1.4.7 user guide
 
 [한국어](USER_GUIDE_KO.md) · [Home](../README_EN.md) · [Studio settings and setup](../SETUP.md)
 
@@ -75,6 +75,29 @@ The application does not change Bridge firmware settings for you. Residual vibra
 Connect your controller in XInput mode and select **XInput / XInputLight**. Flydigi's 2.4GHz dongle connection is the initial target. Check the slot after reconnecting, as slot numbers can change.
 
 Only audio haptics are currently supported. Native-game-rumble mixing and Flydigi-specific trigger control are not supported. XInput vibration differs from DualSense haptics.
+
+## APEX 6 Pro
+
+Use the dedicated 2.4 GHz receiver for the standard Pro, Phantom Blade Zero (PBZ), Zenless Zone Zero (ZZZ) or Evangelion Ayanami Rei (EVA Rei). This output does not support the regular APEX 6, wired USB or Bluetooth.
+
+1. Charge the controller. Turn off X-Haptics in Space Station's global and per-game settings. Check for an engine still running in the system tray.
+2. Choose **APEX 6 Pro → Output settings** and refresh the device list. Check the model and the last digits of the device ID before selecting a receiver.
+3. Enable rumble in the game. Check **Mix game rumble (experimental)** and start. For audio haptics alone, clear the checkbox.
+4. Use **Stop all** before switching controllers. Select the new controller even if you keep the same receiver.
+
+### Tuning the grips
+
+Grip boost ranges from 100% to 300% and starts at 150%. Replay a scene with both footsteps and explosions. If effects feel faint, stop output and try 200%. If music keeps the grips buzzing or every impact feels the same, try 100%. Grip boost and the strength curve affect audio haptics only. Strong game rumble can reduce audio vibration on the same grip.
+
+### Mixing and saved settings
+
+Mixing is on for new setups. Existing profiles and game slots keep your choice. If an older output profile has no mixing preference, it loads with mixing off. Slots with no output settings change only the common controls. Use the checkbox to change mixing alone. **Reset Audio Haptics and mixing** also restores the audio settings for this output and turns mixing on. Grip boost and the strength curve stay as you set them.
+
+Edition support and mixing are experimental. Physical testing of rumble reporting and handoff on Windows is pending for all four models. Even when you capture one game, other apps can send rumble to the same controller. Very short pulses can fall between writes. A sustained effect can drop out if the receiver goes more than 250 ms without refreshing it. The received count includes stop requests. The mixed count tracks reports sent with a game contribution.
+
+If mixing fails, choose **Stop all**. If cleanup is pending, leave the original controller and receiver connected and retry cleanup. Once it finishes, clear the mixing checkbox and restart for audio only. Check that ordinary game vibration returns after stopping.
+
+**Returning to 1.4.6** can require a backup. A single slot containing a mixing preference (even an explicit off), an edition ID or grip boost above 200% can prevent the older version from reading the entire slot file. A slot saved for another output also contains APEX settings. The first time a compatible file becomes incompatible, Pad5Light keeps the old file as `*.backup.json` in the same folder. Close the app, save a separate copy of the current file and restore the compatible backup under its original name. A newly created file has no previous copy.
 
 ## Audio and strength
 

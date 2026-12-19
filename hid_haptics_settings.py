@@ -8,8 +8,10 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 import rumble_diagnostics as diagnostics
+from localization import LANGUAGE
+from ui_help import help_icon
 from unified_routes import ROUTES, SWITCH_MOTORS
-from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
+from apex_haptics import DEFAULT_GRIP_BOOST, MAX_GRIP_BOOST, validate_grip_boost
 from unified_settings import (XInputSettingsPanel, _build_studio_controls, _restore_studio,
                               _studio_settings, default_curve, validate_hid)
 from xinput_pipeline import CURVE_MIN, CURVE_MAX, CURVE_STEP, validate_curve
@@ -53,7 +55,7 @@ def _apex_discovery_hint(scan):
         return '리시버는 보이지만 그립 제어용 HID 인터페이스가 없습니다. 리시버 연결과 패드 모드를 확인하세요.'
     stages = {'ambiguous': '같은 경로가 중복됨', 'open': '핸들 열기 실패',
               'descriptor': '그립 HID 형식 확인 실패', 'info': '장치 정보 응답 실패',
-              'model': '표준 Pro 모델·리시버 연결·선형 그립 조건 불일치', 'uuid': '패드 식별 응답 실패'}
+              'model': '지원 Pro 모델·리시버 연결·햅틱 기능 조건 불일치', 'uuid': '패드 식별 응답 실패'}
     details = ', '.join(stages[stage] for stage in scan['rejected'])
     return f'리시버 확인 중 {details}. 패드의 전원과 2.4 GHz 페어링을 확인한 뒤 다시 조회하세요.'
 
@@ -93,7 +95,28 @@ class HidHapticsSettingsPanel(ttk.Frame):
         self.refreshing = False
         self.cleanup_error = ''
         self.status = tk.StringVar(master=self)
-        ttk.Label(self, text=ROUTES[mode].label, font=('맑은 고딕', 13, 'bold')).pack(anchor='w')
+        header = ttk.Frame(self)
+        header.pack(anchor='w')
+        ttk.Label(header, text=ROUTES[mode].label, font=('맑은 고딕', 13, 'bold')).pack(side='left')
+        if mode == 'apex6pro':
+            self._pending_mix = True
+            mix = self.variables['game_rumble_mix'] = tk.BooleanVar(master=self, value=False)
+            self.mix_check = ttk.Checkbutton(
+                header, variable=mix, state='disabled',
+                text='게임 기본 진동 혼합 (실험)' if LANGUAGE == 'ko' else 'Mix game rumble (experimental)')
+            self.mix_check.pack(side='left', padx=(12, 0))
+            self.editable.append((self.mix_check, 'normal'))
+            help_icon(header, (
+                '오디오 캡처 중 패드가 보고한 모터 진동 요청을 오디오 햅틱과 섞습니다. '
+                '게임별 캡처를 선택해도 다른 앱의 진동이 포함될 수 있습니다. Studio Mix와 별개입니다.\n'
+                '표준판·PBZ·ZZZ·EVA Rei 전용 수신기에서 새 설정은 혼합이 켜집니다. '
+                'Windows 실기 미검증이며 게임 진동이 빠질 수 있습니다. 혼합이 실패하면 전체 정지를 누르세요. '
+                '정리가 끝난 뒤 혼합을 끄고 시작하면 오디오만 사용합니다.' if LANGUAGE == 'ko' else
+                'During audio capture, mixes motor requests reported by the controller with audio haptics. '
+                'Requests from other apps can be included even with per-game capture. Independent of Studio Mix.\n'
+                'New profiles enable mixing on a dedicated receiver for standard Pro, PBZ, ZZZ and EVA Rei. '
+                'Untested on Windows hardware. Some rumble may be lost. If mixing fails, use Stop All (전체 정지). After cleanup, '
+                'uncheck Mix game rumble and start again for audio only.'))
         area = ttk.Frame(self)
         area.pack(anchor='w', fill='x', pady=(8, 0))
         self.device = ttk.Combobox(area, state='readonly', width=38)
@@ -112,9 +135,12 @@ class HidHapticsSettingsPanel(ttk.Frame):
         studio_area = ttk.Frame(self)
         studio_area.pack(anchor='w')
         if mode == 'apex6pro':
-            self.number(studio_area, 16, '그립 약한 진동 보정 (100%=기존)', 'grip_boost',
-                        100, 200, DEFAULT_GRIP_BOOST, 5)
+            self.number(studio_area, 16, f'그립 진동 보정 (100~{MAX_GRIP_BOOST}%)', 'grip_boost',
+                        100, MAX_GRIP_BOOST, DEFAULT_GRIP_BOOST, 5)
         _build_studio_controls(self, studio_area)
+        if mode == 'apex6pro':
+            self.studio_reset.configure(text='Audio Haptics 및 혼합 기본값 복원' if LANGUAGE == 'ko' else
+                                        'Reset Audio Haptics and mixing')
         self.bind('<Configure>', lambda event: status.configure(wraplength=max(1, event.width - 24)))
         for variable in self.variables.values():
             variable.trace_add('write', self._changed)
@@ -124,17 +150,48 @@ class HidHapticsSettingsPanel(ttk.Frame):
 
     def document(self):
         studio, selected = self.settings()
-        return {'studio': asdict(studio), 'output_device': selected, **self.transport_settings()}
+        value = {'studio': asdict(studio), 'output_device': selected, **self.transport_settings()}
+        # Remember the preference without enabling a launch until selection.
+        if self.mode == 'apex6pro' and self._pending_mix:
+            value['game_rumble_mix'] = True
+        return value
 
     def transport_settings(self):
         settings = {'curve': validate_curve(float(self.variables['curve'].get()))}
         if self.mode == 'apex6pro':
             settings['grip_boost'] = validate_grip_boost(int(self.variables['grip_boost'].get()))
+            if self._can_mix() and self.variables['game_rumble_mix'].get():
+                settings['game_rumble_mix'] = True
         return settings
+
+    def _can_mix(self):
+        # Both discovery and restore validate the supported Pro model first.
+        return self.mode == 'apex6pro' and self._selected is not None
+
+    def reset_game_rumble_mix(self):
+        self._set_target(self._selected, mix=True)
+
+    def _set_target(self, selected, *, mix=False):
+        self._selected = selected
+        if self.mode == 'apex6pro':
+            self._pending_mix = selected is None and mix
+            self.mix_check.configure(state='normal' if self._can_mix() and not self.engine.busy else 'disabled')
+            self.variables['game_rumble_mix'].set(self._can_mix() and mix)
+
+    def _mix_status(self):
+        if self.mode != 'apex6pro' or self._selected is not None:
+            return ''
+        if self._pending_mix:
+            return ('장치 새로고침 후 패드를 선택하면 게임 기본 진동 혼합이 켜집니다.' if LANGUAGE == 'ko' else
+                    'Refresh and select a controller to enable game rumble mixing.')
+        return ('장치 새로고침 후 패드를 선택하세요. 게임 기본 진동 혼합은 현재 꺼져 있습니다.'
+                if LANGUAGE == 'ko' else 'Refresh and select a controller. Game rumble mixing is off.')
 
     def set_locked(self, locked, *, curve_live=False):
         if self.engine.busy != bool(locked) or self._curve_live != curve_live:
-            XInputSettingsPanel.set_locked(self, locked, curve_live=curve_live)
+            block_mix = self.mode == 'apex6pro' and not self._can_mix()
+            XInputSettingsPanel.set_locked(self, locked, curve_live=curve_live,
+                                           extra_locked=(self.mix_check,) if block_mix else ())
             self._curve_live = curve_live
 
     def restore(self, value):
@@ -145,10 +202,11 @@ class HidHapticsSettingsPanel(ttk.Frame):
             self.variables['curve'].set(value.get('curve', default_curve(self.mode)))
             if self.mode == 'apex6pro':
                 self.variables['grip_boost'].set(value.get('grip_boost', DEFAULT_GRIP_BOOST))
-            self._selected = selected
+            self._set_target(selected, mix=value.get('game_rumble_mix', False))
             self._show_targets()
-            self.status.set('출력 정지 상태에서 새로고침 후 장치를 선택하세요.' if selected is None else
-                            '저장된 장치입니다. 시작할 때 연결을 다시 확인합니다.')
+            self.status.set(self._mix_status() or (
+                '출력 정지 상태에서 새로고침 후 장치를 선택하세요.' if selected is None else
+                '저장된 장치입니다. 시작할 때 연결을 다시 확인합니다.'))
         finally:
             self._restoring = False
 
@@ -219,7 +277,9 @@ class HidHapticsSettingsPanel(ttk.Frame):
             return
         index = self.device.current()
         if 0 <= index <= len(self._rows):
-            self._selected = dict(self._rows[index - 1][1]) if index else None
-            self.status.set('시작할 때 선택한 장치를 다시 확인합니다.' if index else
-                            '출력할 장치를 선택하세요.')
-            self._changed()
+            mix = self.mode == 'apex6pro' and (self._pending_mix or self.variables['game_rumble_mix'].get())
+            self._set_target(dict(self._rows[index - 1][1]) if index else None, mix=mix)
+            self.status.set(self._mix_status() or (
+                '시작할 때 선택한 장치를 다시 확인합니다.' if index else '출력할 장치를 선택하세요.'))
+            if self.mode != 'apex6pro':  # APEX already schedules a save via the variable trace.
+                self._changed()

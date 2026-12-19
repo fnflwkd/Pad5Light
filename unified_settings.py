@@ -14,6 +14,7 @@ from tkinter import ttk
 
 from driver_state import atomic_json, check_settings_source
 from localization import LANGUAGE
+from presets import apex_requires_new_reader, backup_settings_version
 from unified_routes import HID_MODES, ROUTES, SWITCH_MOTORS
 from xinput_app import (App as LegacyXInputUI, IncidentExport, NATIVE_AUDIO_HELP,
                         curve_backup_path, preserve_migration_source)
@@ -47,11 +48,14 @@ def default_bridge():
             'max_packet_frames': 4800, 'step_interval_ms': 5, 'output_device': None}
 
 
-def default_hid(mode):
+def default_hid(mode, *, new_profile=True):
     value = {'studio': asdict(StudioSettings()), 'output_device': None, 'curve': default_curve(mode)}
     if mode == 'apex6pro':
         from apex_haptics import DEFAULT_GRIP_BOOST
         value['grip_boost'] = DEFAULT_GRIP_BOOST
+        # A missing key has always meant off in saved profiles and slots.
+        if new_profile:
+            value['game_rumble_mix'] = True
     return value
 
 
@@ -63,21 +67,25 @@ def validate_hid(mode, value):
     if mode == 'apex6pro':
         from apex_haptics import DEFAULT_GRIP_BOOST, validate_grip_boost
         validate_grip_boost(value.get('grip_boost', DEFAULT_GRIP_BOOST))
+        if type(value.get('game_rumble_mix', False)) is not bool:
+            raise ValueError('APEX 게임 진동 혼합 설정은 켜기 또는 끄기여야 합니다.')
+    elif 'game_rumble_mix' in value:
+        raise ValueError('게임 진동 혼합은 APEX 6 Pro 전용입니다.')
     selected = value.get('output_device')
     if selected is None:
         return studio, None
     if mode in SWITCH_MOTORS:
         from switch_haptics import validate_target
-    else:
-        from apex_haptics import validate_target
+        return studio, validate_target(selected)
+    from apex_haptics import validate_target
     return studio, validate_target(selected)
 
 
-def default_document():
+def default_document(*, new_profile=True):
     return {'version': 2, 'motor_curve_revision': MOTOR_CURVE_REVISION,
             'selected_output': 'ds5light', 'xinput': default_xinput(),
             'bridge_companion': DEFAULT_BRIDGE_COMPANION,
-            'bridge': default_bridge(), **{mode: default_hid(mode) for mode in HID_MODES},
+            'bridge': default_bridge(), **{mode: default_hid(mode, new_profile=new_profile) for mode in HID_MODES},
             'legacy_xinput': None, 'legacy_unified': None}
 
 
@@ -190,7 +198,7 @@ def validate_document(value):
             result['selected_output'] = 'switch_rotary'
     for mode in HID_MODES:
         if value['version'] == 1 or mode not in result:
-            result[mode] = default_hid(mode)
+            result[mode] = default_hid(mode, new_profile=False)
         else:
             _, selected = validate_hid(mode, result[mode])
             result[mode]['output_device'] = selected
@@ -198,6 +206,8 @@ def validate_document(value):
             result[mode].setdefault('curve', default_curve(mode))
             if mode == 'apex6pro' and 'grip_boost' not in result[mode]:
                 result[mode]['grip_boost'] = default_hid(mode)['grip_boost']
+            if mode == 'apex6pro' and result[mode].get('game_rumble_mix') is False:
+                del result[mode]['game_rumble_mix']
     return result
 
 
@@ -240,7 +250,7 @@ def migrate_legacy_xinput(document):
         if legacy_key in values:
             motors[key] = _number(values[legacy_key])
     migrate_motor_curve(document, motors)
-    result = default_document()
+    result = default_document(new_profile=False)
     result['xinput'] = {'studio': studio, 'motors': motors,
                         'slot': _integer(values.get('slot', 0))}
     result['legacy_xinput'] = deepcopy(document)
@@ -257,6 +267,7 @@ class UnifiedSettingsStore:
         self._source = None
         self._backup_pending = False
         self._hid_defaults_pending = False
+        self._extended_apex = False
         self.backup_path = self.path.with_name(self.path.stem + '.v1.backup.json')
         self.value = default_document()
         try:
@@ -264,6 +275,7 @@ class UnifiedSettingsStore:
                 original = self.path.read_bytes()
                 document = json.loads(original.decode('utf-8'))
                 self.value = validate_document(document)
+                self._extended_apex = apex_requires_new_reader(self.value['apex6pro'])
                 self._source = original
                 if document['version'] == 1:
                     self._backup_pending = True
@@ -291,13 +303,19 @@ class UnifiedSettingsStore:
         if self.error:
             raise ValueError('Unreadable unified settings preserved: ' + self.error)
         validated = validate_document(value)
+        extended = apex_requires_new_reader(validated['apex6pro'])
         if self._backup_pending:
             preserve_migration_source(self.path, self._source, self.backup_path)
+        elif self._source is not None and extended and not self._extended_apex:
+            # The older v2 reader can ignore the live mix flag, but cannot
+            # retain edition targets or accept the expanded boost range.
+            backup_settings_version(self.path, self._source, 2, preserve_conflicts=True)
         elif not self._hid_defaults_pending and self._source is not None and validated == self.value:
             check_settings_source(self.path, self._source)
             return
         self._source = atomic_json(self.path, validated, allow_nan=False, expected_source=self._source)
         self.value = validated
+        self._extended_apex = extended
         self._hid_defaults_pending = False
         self._backup_pending = False
 
@@ -344,13 +362,22 @@ def _restore_studio(panel, studio):
 def _reset_studio(panel):
     if panel.closing or panel.engine.busy:
         return
+    apex = getattr(panel, 'mode', None) == 'apex6pro'
     panel._restoring = True
     try:
         _restore_studio(panel, StudioSettings())
+        if apex:
+            panel.reset_game_rumble_mix()
     finally:
         panel._restoring = False
     panel._changed()
-    panel.status.set('이 출력의 Studio 오디오햅틱 설정을 Audio Haptics 프리셋 기본값으로 복원했습니다.')
+    if apex:
+        panel.status.set('Audio Haptics 및 게임 진동 혼합 기본값을 복원했습니다. ' +
+                         (panel._mix_status() or '게임 기본 진동 혼합이 켜졌습니다.') if LANGUAGE == 'ko' else
+                         'Audio Haptics defaults restored. ' +
+                         (panel._mix_status() or 'Game rumble mixing is on.'))
+    else:
+        panel.status.set('이 출력의 Studio 오디오햅틱 설정을 Audio Haptics 프리셋 기본값으로 복원했습니다.')
 
 
 class XInputSettingsPanel(ttk.Frame):

@@ -14,11 +14,14 @@ def validate_outputs(value):
     """
     from unified_settings import default_document, validate_document, validate_bridge_output
     from unified_routes import HID_MODES
-    template = default_document()
+    template = default_document(new_profile=False)
     keys = {'version', 'selected_output', 'motor_curve_revision',
             'ds5light', 'bridge', 'xinput', *HID_MODES}
     if not isinstance(value, dict) or set(value) != keys or value['version'] != template['version']:
         raise ValueError('지원하지 않는 프리셋 출력 설정 형식입니다.')
+    # An absent mix flag means off. Do not add it to a linked legacy slot.
+    if isinstance(value['apex6pro'], dict) and 'game_rumble_mix' in value['apex6pro']:
+        template['apex6pro']['game_rumble_mix'] = False
     for route in ('xinput', 'bridge', *HID_MODES):
         document = value[route]
         expected = template[route]
@@ -29,6 +32,9 @@ def validate_outputs(value):
                                     or set(document[key]) != set(expected[key])):
                 raise ValueError(f'{route} {key} 설정 항목을 확인하세요.')
     checked = validate_document(value)
+    if value['apex6pro'].get('game_rumble_mix') is False:
+        # Live settings omit false. Preserve an explicit false in hashed slot data.
+        checked['apex6pro']['game_rumble_mix'] = False
     if (any(checked[mode] != value[mode] for mode in HID_MODES)
             or validate_bridge_output(value['bridge']['output_device']) != value['bridge']['output_device']):
         raise ValueError('저장된 출력 장치 정보가 올바르지 않습니다.')
@@ -56,7 +62,14 @@ def attach(app, item):
         return item
     if app.hid_discovery_pending() or app.studio_window.busy:
         raise ValueError('장치 조회나 설정 작업이 끝난 뒤 프리셋을 저장하세요.')
-    return dict(item, outputs=_snapshot(app))
+    outputs = _snapshot(app)
+    # A linked slot can encode "off" explicitly. Reuse its spelling when
+    # overwriting that slot, without adding a 1.4.6-incompatible key elsewhere.
+    index = app.slot.current()
+    previous = app.store.slots[index] if index >= 0 else None
+    if previous and previous.get('outputs', {}).get('apex6pro', {}).get('game_rumble_mix') is False:
+        outputs['apex6pro'].setdefault('game_rumble_mix', False)
+    return dict(item, outputs=outputs)
 
 
 def _apply(app, value):

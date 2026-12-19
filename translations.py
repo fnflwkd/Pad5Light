@@ -85,3 +85,19 @@ EN.update({
          'In 7.1 (0x63f), enabling surround adds the average of back and side on each side.\n'
          'These settings preserve the Studio filters and the audio you hear.'),
 })
+
+EN.update({
+    'APEX 게임 진동 혼합에 필요한 비차단 HID 읽기를 사용할 수 없습니다.':
+        'APEX game rumble requires nonblocking HID reads, which are unavailable.',
+    'APEX 게임 진동 보고가 시작 전에 감지되었습니다. 다른 햅틱 앱을 확인하세요.':
+        'APEX rumble reports arrived before startup. Check other haptics apps.',
+    'APEX 게임 진동 보고가 이미 켜져 있습니다. 다른 햅틱 앱을 확인하세요.':
+        'APEX rumble reporting is already enabled. Check other haptics apps.',
+    'APEX 게임 진동 보고 상태 응답이 올바르지 않습니다.': 'Invalid APEX rumble status reply.',
+    'APEX 게임 진동 보고 설정이 다른 곳에서 변경되었습니다.': 'APEX rumble reporting changed externally.',
+    'APEX 게임 진동 입력 대기열을 비울 수 없습니다.': 'Could not clear the APEX rumble queue.',
+    'APEX 게임 진동 보고 응답이 계속 들어옵니다.': 'APEX rumble replies keep arriving.',
+    'APEX 게임 진동 보고 전환을 확인할 수 없습니다.': 'Could not confirm the APEX rumble reporting change.',
+    **{f'APEX 게임 진동 보고 0xFC/{op} 응답 시간 초과': f'APEX rumble reply 0xFC/{op} timed out.'
+       for op in (1, 2, 3)},
+})
