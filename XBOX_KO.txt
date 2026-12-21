@@ -79,7 +79,7 @@ HidHide 업데이트
 입력 처리와 CPU 사용량
 OFF에는 전용 입력 스레드/장치 열기/주기 드라이버 조회가 없다. 기존 앱의 1초 UI tick을 재사용한다.
 ON에는 단일 입력 스레드가 timeout 8ms의 blocking HID read로 대기한다. 8ms는 입력을 모으는 고정 지연이 아니라 무입력 때의 최대 대기시간이다. 새 입력은 도착하면 처리하고 동일 Xbox 상태는 다시 보내지 않는다. 시스템 timer 해상도 변경/바쁜 대기 없음.
-진동 수신 취소 및 진행 중 통신 완료를 확인하고 스레드 종료를 기다린 뒤 메모리를 해제한다. 수신 중 오류가 나면 반복 조회하지 않고 Xbox 모드를 정지한다. 클라이언트 DLL의 수정 소스·빌드 정보·해시는 vendor/vigem에 포함한다. 공식 드라이버 설치 파일과 기존 오디오 출력은 그대로 유지한다.
+진동 수신 취소 및 진행 중 통신 완료를 확인하고 스레드 종료를 기다린 뒤 메모리를 해제한다. 수신 중 오류가 나면 반복 조회하지 않고 Xbox 모드를 정지한다. 클라이언트의 수정 고지와 라이선스는 Windows ZIP의 THIRD_PARTY/DS5Light-ViGEm에 있다. 공식 드라이버 설치 파일과 기존 오디오 출력은 그대로 유지한다.
 
 게임에서 확인할 항목
 
@@ -94,7 +94,7 @@ ON에는 단일 입력 스레드가 timeout 8ms의 blocking HID read로 대기�
 ViGEmClient API: https://github.com/nefarius/ViGEmClient
 공식 드라이버: https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0
 DualSense 입력/rumble 프로토콜 참고: https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c
-라이브러리 출처/고지: vendor/vigem/NOTICE.txt 및 LICENSE 파일.
+라이브러리 출처와 고지는 Windows ZIP의 _internal/vendor/vigem/NOTICE.txt와 라이선스 파일을 참조하세요.
 혼합 근거 고정 소스: https://github.com/artzox/DS5Dongle-Studio/blob/0a91c07512a1f8a18cdb1990f00712a5a26680a5/src/state_mgr.cpp 및 src/audio.cpp, src/main.cpp, src/utils.h.
 
 -----------------------------------
@@ -200,7 +200,7 @@ Input handling and CPU use
 
 With Xbox mode off, the app reuses the one-second interface refresh. There is no dedicated input thread, device open or periodic driver check for Xbox mode. With it on, one worker waits up to 8 ms for HID input. New reports are handled as they arrive. Unchanged Xbox input states are skipped. This avoids busy waiting and leaves the system timer resolution unchanged.
 
-On shutdown the client cancels rumble reception, waits for outstanding communication and worker termination, then releases memory. A reception error stops Xbox mode. Modified client sources, build information and hashes are supplied under vendor/vigem.
+On shutdown the client cancels rumble reception, waits for outstanding communication and worker termination, then releases memory. A reception error stops Xbox mode. See THIRD_PARTY/DS5Light-ViGEm in the Windows ZIP for modification notices and licenses.
 
 Checks in your game
 
@@ -225,4 +225,4 @@ https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c
 Studio mixing reference, including src/audio.cpp, src/main.cpp and src/utils.h at the same revision
 https://github.com/artzox/DS5Dongle-Studio/blob/0a91c07512a1f8a18cdb1990f00712a5a26680a5/src/state_mgr.cpp
 
-See vendor/vigem/NOTICE.txt and the accompanying license files.
+See _internal/vendor/vigem/NOTICE.txt and the accompanying license files in the Windows ZIP.

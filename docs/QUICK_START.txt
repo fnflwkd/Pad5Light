@@ -52,10 +52,5 @@ DS5BridgeLight와 Companion을 함께 쓰기 전
    USB 모드와 출력 장치를 확인하고 확인 후 시작을 누르세요. 강도는 Pad5Light의 Gain으로 조절하세요.
 
 Guides / 설명서
-https://github.com/fnflwkd/Pad5Light/blob/v1.4.7/docs/USER_GUIDE_EN.md
-https://github.com/fnflwkd/Pad5Light/blob/v1.4.7/docs/USER_GUIDE_KO.md
-
-Offline in Pad5Light-source.zip / 동봉 소스 ZIP의 오프라인 문서
-docs/USER_GUIDE_EN.md / docs/USER_GUIDE_KO.md
-SETUP.md / SETUP_KO.md
-CHANGELOG_EN.md / CHANGELOG.md
+https://github.com/fnflwkd/Pad5Light/blob/main/docs/USER_GUIDE_EN.md
+https://github.com/fnflwkd/Pad5Light/blob/main/docs/USER_GUIDE_KO.md

@@ -6,13 +6,15 @@ Some games rumble when you fire a weapon but give you no feedback when an explos
 
 Pad5Light started as **DS5Light** for DualSense and DS5Dongle-Studio. It now supports Bridge, XInput, Switch-compatible controllers and APEX 6 Pro. If you already use Studio, choose **DS5Light** and keep your existing dongle profiles.
 
+> **Free to use and modify.** To redistribute for free, preserve the notices and identify any changes and who made them. Selling Pad5Light or including any covered code in paid products or services requires **prior written permission** from the rights holder. [License](LICENSE_EN.txt) · [Examples](DISTRIBUTION_POLICY_KO.md#english)
+
 > **New in 1.4.7**
 >
 > Mix game rumble with audio haptics on the standard APEX 6 Pro and the PBZ, ZZZ and EVA Rei editions. Grip boost now goes up to 300%. [Set up APEX 6 Pro](#apex-6-pro)
 
 ## Get started
 
-1. Open the [latest release](https://github.com/fnflwkd/Pad5Light/releases/latest) and download `Pad5Light-1.4.7-Windows-x64.zip` under **Assets**. The **Source code** archives are for developers.
+1. Open the [latest release](https://github.com/fnflwkd/Pad5Light/releases/latest) and download `Pad5Light-1.4.7-Windows-x64.zip` under **Assets**.
 2. Extract the whole ZIP to a new folder and run **Pad5Light.exe**. Keep the `_internal` folder next to it.
 3. Find your setup in the table below. Choose the matching output, then select your device in **Output settings**.
 4. Keep listening through your usual speakers or headset. Choose **Whole device** or **Selected game only** and select **Start**. If you use Bridge, check the [Companion settings](#bridge) first.
@@ -111,4 +113,10 @@ For a racing game, try stronger suppression to keep steady engine noise in check
 - **Dark mode** takes effect immediately. Choose **Language / 언어 → English** and reopen the app to change languages. In a narrow window, look in the top menu. Some controls still use Korean labels.
 - **If vibration cuts out**, see [how to export an error log](docs/USER_GUIDE_EN.md#switchlight--apex-6-pro). When [reporting a problem](https://github.com/fnflwkd/Pad5Light/issues), include the model, connection, game and whether the buttons stopped responding too.
 
-[Full user guide](docs/USER_GUIDE_EN.md) · [Build from source](docs/BUILD_PAD5LIGHT.md) · [License](LICENSE_EN.txt) · [Sources and acknowledgments](SOURCES.md)
+## License and source availability
+
+Copyright © 2026 fnflwkd for original Pad5Light contributions. A compatibility discussion or test file does not by itself authorize paid integration. Earlier distributions retain their accompanying terms.
+
+This repository provides guides and licensing information. Future application source will be kept private. The 1.4.7 files and terms remain unchanged. The Windows ZIP includes the matching source for Studio-derived MPL-2.0 files. [Sources and third-party notices](SOURCES.md) · [Korean license](LICENSE.txt)
+
+[Full user guide](docs/USER_GUIDE_EN.md) · [Distribution guide](DISTRIBUTION_POLICY_KO.md#english)

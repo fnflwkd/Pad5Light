@@ -6,13 +6,15 @@
 
 DualSense와 Studio 동글로 시작한 **DS5Light**에 Bridge, XInput, Switch 호환 패드, APEX 6 Pro 출력을 더했습니다. 예전부터 Studio를 쓰셨다면 **DS5Light**를 선택하세요. 기존 동글 프로필을 그대로 쓸 수 있습니다.
 
+> **무료로 이용하고 수정할 수 있습니다.** 원본·수정판을 무료로 재배포할 때는 고지를 보존하고 수정 내용과 수정 주체를 표시하세요. 판매하거나 자체 코드 일부라도 유료 제품·서비스에 포함하려면 **권리자의 사전 서면 허락**이 필요합니다. [라이선스](LICENSE.txt) · [이용 사례](DISTRIBUTION_POLICY_KO.md)
+
 > **1.4.7에서 달라진 점**
 >
 > APEX 6 Pro 표준판과 PBZ·ZZZ·EVA Rei에서 게임 기본 진동과 오디오햅틱을 함께 쓸 수 있습니다. 그립 진동 보정은 최대 300%까지 올릴 수 있습니다. [믹스 모드 설정하기](#apex-6-pro)
 
 ## 처음 시작하기
 
-1. [최신 릴리스](https://github.com/fnflwkd/Pad5Light/releases/latest)의 **Assets**에서 `Pad5Light-1.4.7-Windows-x64.zip`을 받으세요. **Source code**는 개발용입니다.
+1. [최신 릴리스](https://github.com/fnflwkd/Pad5Light/releases/latest)의 **Assets**에서 `Pad5Light-1.4.7-Windows-x64.zip`을 받으세요.
 2. 새 폴더에 압축을 모두 풀고 **Pad5Light.exe**를 실행하세요. `_internal` 폴더는 실행 파일과 같은 곳에 두세요.
 3. 아래 표에서 패드와 연결 방식에 맞는 출력을 찾고 **출력 설정**에서 장치를 선택하세요.
 4. 게임 소리는 평소처럼 스피커나 헤드셋으로 들으세요. Pad5Light에서 **장치 전체** 또는 **선택한 게임만**을 고르고 **시작**을 누르세요. Bridge를 쓰신다면 [Companion 설정](#bridge)부터 확인하세요.
@@ -111,4 +113,10 @@ Windows에서 XInput 진동을 지원하는 패드의 두 모터를 사용합니
 - **다크 모드**는 켜는 즉시 적용됩니다. **Language / 언어**에서 한국어나 English를 고르면 다음 실행부터 바뀝니다. 창이 좁을 때는 상단 메뉴를 열어 보세요.
 - **진동이 끊기면** 해당 출력의 [오류 로그 내보내기](docs/USER_GUIDE_KO.md#switchlight--apex-6-pro)를 확인하세요. [문제를 제보할 때](https://github.com/fnflwkd/Pad5Light/issues) 패드 모델, 연결 방법, 게임 이름과 함께 버튼 입력도 끊겼는지 알려 주세요.
 
-[전체 사용 설명서](docs/USER_GUIDE_KO.md) · [소스 빌드](docs/BUILD_PAD5LIGHT.md) · [라이선스](LICENSE.txt) · [출처와 제3자 고지](SOURCES.md)
+## 라이선스와 소스 제공
+
+Copyright © 2026 fnflwkd. Pad5Light 자체 창작 부분에 적용됩니다. 호환성 문의나 시험 파일 제공만으로 유료 통합을 허락한 것으로 보지 않습니다. 이전 배포본에는 각 버전에 동봉된 조건이 적용됩니다.
+
+이 저장소는 사용 방법과 이용 조건을 안내합니다. 앞으로 자체 개발 소스는 비공개로 관리합니다. 기존 1.4.7의 파일과 이용 조건은 그대로 유지됩니다. Studio 유래 MPL-2.0 파일의 해당 버전 소스는 Windows ZIP에 포함합니다. [출처와 제3자 고지](SOURCES.md) · [English license](LICENSE_EN.txt)
+
+[전체 사용 설명서](docs/USER_GUIDE_KO.md) · [이용·배포 안내](DISTRIBUTION_POLICY_KO.md)

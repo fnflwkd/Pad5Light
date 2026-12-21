@@ -1,4 +1,4 @@
-﻿Choose a Studio preset
+Choose a Studio preset
 
 한국어 (README_KO.txt)
 
@@ -6,7 +6,7 @@
 | Audio-Haptics.profile.json | Import Profile | Audio-haptics setup for DS5 Light; save to a slot you choose |
 | DS-Native.profile.json | Import Profile | Contributor's native-game setup; save to a slot you choose |
 
-Generated from the later user-provided ds5dongle-slots.json, not the initial handoff backup or a fresh device read. Included Audio Haptics values: Intensity 100, Smoothness 30, Gate 25, LPF 80Hz, Split 50Hz/100/40, Slope 24, Haptics Gain approximately 1.3, Speaker Volume/Gain 0. These preserve that backup, not a universal recommendation for every device.
+These two profiles are examples supplied for distribution. Audio Haptics uses Intensity 100, Smoothness 30, Gate 25, LPF 80Hz, Split 50Hz/100/40, Slope 24, Haptics Gain approximately 1.3 and Speaker Volume/Gain 0. Adjust them for your device and game.
 
 Back up first
 Use Back up all slots in your own portal. Export Profile can additionally preserve your current active configuration. DS Native is the contributor's preset, not a restoration of your personal previous settings.
@@ -21,4 +21,4 @@ Single profiles (recommended)
 Each profile includes all its trigger, device, gyro and other settings, not just audio settings. Both profiles have zero active custom trigger states, so unused state-storage data is omitted from the single-profile exports; regular trigger fields are retained. Other files containing custom effects may write those effects during import itself.
 
 Validation
-Both single profiles were compared with the source backup. Formats were checked against the local portal's Import Profile code. No hardware import, save or haptics test was performed. Firmware/portal versions may differ. See PROVENANCE.json for the source hash.
+Profile values and the Import Profile format were checked. Hardware import, save and haptics tests were not performed. Settings may vary by firmware and portal version. The profiles and PROVENANCE.json are in the studio-presets folder in the Windows ZIP.

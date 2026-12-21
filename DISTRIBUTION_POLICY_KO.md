@@ -1,46 +1,37 @@
-# DS5 Light 배포 조건 안내
+# Pad5Light 이용·배포 안내
 
-[English](#english)
+[English](#english) · [한국어 라이선스 원문](LICENSE.txt) · [English license](LICENSE_EN.txt)
 
-정식 조건은 [LICENSE.txt](LICENSE.txt)입니다. 이 문서는 이해를 돕기 위한 설명입니다.
+Pad5Light(구 DS5Light)의 자체 창작 부분에 적용되는 라이선스 1.1의 요약입니다. 각 배포본에 동봉된 라이선스가 우선합니다. 1.4.7을 포함해 이미 배포된 버전의 조건은 소급 변경되지 않습니다.
 
-| 사례 | 정책 |
+| 이용 방법 | 적용 조건 |
 |---|---|
-| 개인이 무료로 사용 | 허용 |
-| 코드를 수정해 본인이 사용 | 허용 |
-| 수정판을 출처·라이선스와 함께 무료 배포 | 허용, 수정 소스 공개 의무 없음 |
-| 유튜브·트위치 등 수익형 방송에서 사용 | 허용 |
-| 원본·수정판을 판매 | 별도 서면 허락 없이는 금지 |
-| 유료 컨트롤러·앱·번들에 포함 | 별도 서면 허락 없이는 금지 |
-| 기능을 유료 구독·원격 서비스로 제공 | 별도 서면 허락 없이는 금지 |
-| Studio 원본 MIT 코드를 별도로 받아 사용 | 해당 MIT 조건 적용, 이 정책으로 제한하지 않음 |
+| 개인 사용, 회사 내부 도구, 호환성 시험 | 무료로 이용할 수 있습니다. |
+| 수익이 있는 게임 방송·영상에 사용 | 허용됩니다. |
+| 원본·수정판 무료 재배포 | 라이선스와 고지를 유지하고 수정 내용과 수정 주체를 표시하세요. |
+| 원본·수정판 판매, 필수 기부금 부과 | 권리자의 사전 서면 허락이 필요합니다. |
+| 자체 코드를 유료 앱·펌웨어·동글·번들에 포함하거나 유료 서비스에 통합 | 일부만 사용하거나 별도 요금을 받지 않아도 사전 서면 허락이 필요합니다. |
+| 같은 기능을 독립적으로 구현하거나 공개 규격을 이용해 호환성 확보 | 대상 부분을 복제·개작하지 않는 독립 구현은 이 라이선스로 제한하지 않습니다. |
+| 외부 코드와 별도 라이선스 적용 파일 사용 | 각 구성요소의 원래 조건이 적용됩니다. |
 
-권리자가 실제 보유한 권리 범위에서 적용됩니다. AI 생성 부분의 보호 가능성이나
-아이콘 원본의 권한을 확정하는 문서는 아닙니다. 등록·분쟁·상업적 예외 계약에
-사용할 경우 실제 창작 기여와 권리 귀속, 조항의 집행 가능성을 별도 검토해야 합니다.
+호환성 문의, 오류 제보나 시험용 파일 제공 자체로 유료 통합을 허락한 것은 아닙니다. 별도 허락이 필요하면 대상 구성요소, 제품, 사용·배포 방법과 유료 제공 범위를 밝혀 해당 권리자에게 서면 허락을 받으세요.
 
-이 조건은 현재 공개 소스에 명시했습니다. 이미 전달한 과거 ZIP에
-소급하여 조건이 적용된다고 주장하지 않습니다. 외부 오픈소스 고지도 변경하지 않습니다.
-GitHub 저장소 및 새 실행 배포물에는 LICENSE.txt와 외부 고지를 함께 포함해야 합니다.
-아이콘과 외부 구성 요소의 출처·권리 범위는 [이미지 고지](assets/pad5/NOTICE.md)와 [SOURCES.md](SOURCES.md)를 참고하세요.
+자체 개발 소스는 비공개로 관리합니다. 재배포 시 [제3자 고지와 해당 소스](SOURCES.md)를 유지하세요. Studio 유래 MPL-2.0 파일에 대한 권리는 그대로 보장됩니다. 이미지·아이콘과 상표에는 별도의 권리가 적용됩니다.
 
 ## English
 
-### DS5 Light distribution policy
-
-This summary is for convenience. The [Korean license](LICENSE.txt) governs. An [English translation](LICENSE_EN.txt) is available.
+This is a summary of license 1.1 for original contributions to Pad5Light, formerly DS5Light. The license included with each distribution governs. Terms for previous distributions, including 1.4.7, remain unchanged.
 
 | Use | Conditions |
 |---|---|
-| Personal use free of charge | Allowed |
-| Modifying the code for your own use | Allowed |
-| Redistributing a modified version free of charge | Keep the license, credits and third-party notices. Identify the changes and who made them. You may keep your modified source private. |
-| Using the app in monetized streams or videos, including YouTube and Twitch | Allowed |
-| Selling the original or a modified version | Requires prior written permission |
-| Including it in a paid controller, app or bundle | Requires prior written permission |
-| Offering its features through a paid subscription or remote service | Requires prior written permission |
-| Obtaining and using the original Studio code independently | The original MIT license applies |
+| Personal use, internal business tools or compatibility testing | Free of charge. |
+| Monetized streams and videos | Allowed. |
+| Free redistribution of original or modified versions | Retain the license and notices. Identify changes and who made them. |
+| Selling copies or requiring donations | Prior written permission from the rights holder is required. |
+| Including covered code in paid apps, firmware, dongles, bundles or services | Prior written permission is required even for partial use or inclusion at no separate charge. |
+| Independent implementations or compatibility through public specifications | This license does not restrict independent development without copying or adapting Covered Portions. |
+| Third-party code and separately licensed files | The terms of each component apply. |
 
-These terms cover only the rights the licensor holds. They leave open whether AI-generated material qualifies for protection and who holds rights to the original icon. For registration, disputes or commercial exceptions, review the creative contributions, ownership and enforceability separately.
+A compatibility discussion, bug report or test file does not by itself authorize paid integration. When requesting permission, identify the component, product, intended use, distribution method and paid offering. Obtain written approval from the relevant rights holder.
 
-These terms accompany the current source. They make no claim of retroactive application to ZIP files distributed earlier. Third-party licenses and notices remain in effect. Keep `LICENSE.txt` and the applicable third-party notices with the GitHub repository and new binary distributions. See the [artwork notice](assets/pad5/NOTICE.md) and [SOURCES.md](SOURCES.md) for credits and rights information.
+The project keeps its own application source private. Preserve the [third-party notices and applicable source](SOURCES.md) when redistributing. Rights in the Studio-derived MPL-2.0 files remain intact. Images, icons and trademarks are subject to separate rights.

@@ -1,25 +1,89 @@
-DS5 Light Free Use, Modification and Redistribution License 1.0
-English translation of the Korean original dated 2026-10-19.
-This translation is for convenience. If interpretations differ, LICENSE.txt (Korean) controls.
+Pad5Light Free Use, Modification and Redistribution License 1.1
+2026-12-21 | English translation of the Korean original (LICENSE.txt)
+Copyright © 2026 fnflwkd (original contributions only)
 
 1. Scope
-This license applies only to portions of DS5 Light's own code and documentation that the relevant rights holder can lawfully license (the "Covered Portions"). "Program" includes the original and derivative versions containing or modifying Covered Portions. It creates no new exclusive rights over mere functions, ideas, algorithms or unprotected material, and asserts no rights the licensor does not hold.
-Third-party code, libraries and materials retain their original licenses. Components documented in vendor/, THIRD_PARTY/ and SOURCES.md are not relicensed here. Images and icons in assets/ are excluded and require separate rights verification. Separately licensed evaluation tools, such as StudioProxy, follow their stated licenses. Independent use of third-party components under their original licenses is not restricted by this license.
+
+Pad5Light was formerly called DS5Light (DS5 Light). This license covers the
+portions of Pad5Light’s own code (source and executable forms) and documentation
+distributed with this license that the relevant rights holder can lawfully
+license (“Covered Portions”). “Program” means the original Pad5Light and any
+derivative version containing or modifying Covered Portions.
+
+Third-party code, libraries, materials and separately licensed files retain
+their respective terms. In particular, the paid integration restrictions here
+do not limit rights in the Studio-derived MPL-2.0 files or modifications to
+those files. Preserve their MIT notices as well. See SOURCES.md and the
+distribution’s THIRD_PARTY directory for details. Images, icons and logos are
+excluded from Covered Portions. Check permissions for their use separately.
 
 2. Permissions
-Subject to these conditions, you receive non-exclusive, royalty-free permission for the Covered Portions to download, install, run, copy and study the Program; modify it and create derivatives; redistribute original or modified source/binaries free of charge; use it as an internal tool as an individual, organization or business; and use it as a tool to produce monetized game streams/videos.
-Advertising, subscription or donation income from the streams/videos alone does not prohibit such use. Charging for the Program or its functionality is governed by section 3. Disclosure of modified source is not required.
 
-3. Actions requiring separate prior written permission
-You may not sell the original or modified Program, or charge fees or mandatory donations for downloading, distribution, licensing, execution or access. You may not include the Program or Covered Portions in paid software, hardware, products or bundles, even without a separate price for the Program. You may not integrate them into paid services or provide their functionality through paid subscriptions, rental, remote services or similar arrangements. Renaming, modifying or incorporating only some code does not bypass these restrictions.
-Business use as an internal tool or for making streams/videos differs from providing the Program or its functionality as part of a product/service sold to customers. Voluntary donations not required for use, download or feature access are permitted. Exceptions require prior written permission from a rights holder authorized to license the relevant Covered Portions.
+Subject to the conditions below, you receive non-exclusive, royalty-free
+permission for the Covered Portions to do the following.
 
-4. Redistribution
-Preserve and supply this license and existing copyright, attribution and third-party notices. Identify modifications and who made them; do not present a modified version as the official original distribution or as endorsed by the original creator. Recipients of redistributed Covered Portions must be able to exercise rights under this license; you may not grant permission to remove section 3 restrictions. Comply separately with third-party notice/source-provision and other obligations.
+- Download, install, run, copy and study the Program, and test compatibility.
+- Modify the Program and create derivatives.
+- Redistribute original or modified versions in source or executable form
+  free of charge under section 4.
+- Use the Program as an internal tool as an individual, organization or
+  business, or as a tool to produce monetized streams and videos.
 
-5. Rights and disclaimer
-This license does not transfer copyright and does not guarantee trademark/logo rights or third-party permissions. Rights not separately granted remain with their holders. The Program is provided as is. To the extent permitted by law, warranties of suitability, accuracy or integrity and liability for damage arising from use are disclaimed. Mandatory statutory user rights are not excluded.
+Advertising and subscription income from those streams or videos is allowed,
+as are voluntary donations that are not required to use, download or access
+features of the Program. This license does not require disclosure of the
+project’s own source code or modifications to it. It grants no right to
+demand unpublished source code.
+
+3. Actions requiring prior written permission
+
+The following actions require prior written permission from a rights holder
+authorized to license the relevant Covered Portions.
+
+- Selling the Program or requiring fees or donations for downloading,
+  distribution, licensing, execution or access.
+- Supplying the Program or Covered Portions to customers as part of paid
+  apps, firmware, hardware, products or bundles, even at no separate charge.
+- Integrating the Program or Covered Portions into a paid service or using
+  them to offer the Program’s functionality through paid subscriptions,
+  rentals, remote services or similar arrangements.
+
+These conditions apply even if you change the name, modify the code or
+incorporate only some Covered Portions. A compatibility inquiry or response,
+a bug report, the provision of a test file or public access to a repository
+does not by itself constitute written permission for these actions.
+
+4. Redistribution conditions
+
+- Preserve this license and existing copyright, attribution and third-party
+  license notices and supply them to recipients.
+- Identify what you changed and who made the changes. Do not present a
+  modified version as the official original or as endorsed by its creator.
+- Ensure recipients can exercise their rights under this license for the
+  Covered Portions. Do not grant permission to remove section 3 restrictions.
+- Separately comply with third-party obligations, including notice retention
+  and provision of applicable source code.
+
+5. Reserved rights and disclaimer
+
+Copyright is not transferred. All rights not granted remain with their
+respective holders. This license does not guarantee trademark rights or
+third-party permissions. It claims no exclusive rights over functions,
+ideas or algorithms as such and does not restrict independent implementation
+of compatible features without copying or adapting Covered Portions.
+
+The Program is provided as is. To the extent permitted by law, no warranties
+of suitability, accuracy or integrity are made and no liability is assumed
+for damage arising from use. Mandatory statutory user rights are preserved.
 
 6. Breach and interpretation
-Acts violating these conditions fall outside this license's permission. This license does not prohibit acts independently permitted by law or rights under original third-party licenses. If a provision is unenforceable, the remaining provisions continue to the extent permitted by law.
-This is a custom license restricting sales and paid integration, not an OSI-approved open-source license.
+
+Acts in breach of these conditions fall outside this permission. Nothing
+here restricts acts independently permitted by law or third-party licenses.
+If a provision is unenforceable, the remaining provisions continue to the
+extent permitted by law.
+
+Earlier distributions remain subject to their accompanying terms. This
+document does not retroactively change earlier permissions. If interpretations
+differ, the Korean original governs. This is a custom license restricting
+sales and paid integration. It is not an OSI-approved open-source license.
