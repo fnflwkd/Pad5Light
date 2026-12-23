@@ -8,18 +8,18 @@ Pad5Light started as **DS5Light** for DualSense and DS5Dongle-Studio. It now sup
 
 > **Free to use and modify.** To redistribute for free, preserve the notices and identify any changes and who made them. Selling Pad5Light or including any covered code in paid products or services requires **prior written permission** from the rights holder. [License](LICENSE_EN.txt) · [Examples](DISTRIBUTION_POLICY_KO.md#english)
 
-> **New in 1.4.7**
->
-> Mix game rumble with audio haptics on the standard APEX 6 Pro and the PBZ, ZZZ and EVA Rei editions. Grip boost now goes up to 300%. [Set up APEX 6 Pro](#apex-6-pro)
+> **1.4.8** — Improved compatibility and fixed bugs.
 
 ## Get started
 
-1. Open the [latest release](https://github.com/fnflwkd/Pad5Light/releases/latest) and download `Pad5Light-1.4.7-Windows-x64.zip` under **Assets**.
+1. Open the [latest release](https://github.com/fnflwkd/Pad5Light/releases/latest) and download `Pad5Light-1.4.8-Windows-x64.zip` under **Assets**.
 2. Extract the whole ZIP to a new folder and run **Pad5Light.exe**. Keep the `_internal` folder next to it.
 3. Find your setup in the table below. Choose the matching output, then select your device in **Output settings**.
 4. Keep listening through your usual speakers or headset. Choose **Whole device** or **Selected game only** and select **Start**. If you use Bridge, check the [Companion settings](#bridge) first.
 
 Pad5Light runs on **64-bit Windows 10 and 11**. To stop vibration, choose **Stop all** or press **Esc** in the Pad5Light window. Stop output before switching controllers.
+
+Controller compatibility and vibration strength have yet to be tested on hardware with 1.4.8. Start at a low setting and check that vibration stops when you stop output.
 
 ## Choose an output
 
@@ -55,6 +55,8 @@ Replay a short scene with quiet footsteps followed by a gunshot. Change one sett
 
 Turning off the PC filter still lets audio reach the controller. Use **Stop all** to end output.
 
+Focus the **Gain** slider and press an arrow key to change the value by one percentage point. In a narrow window, hover over **Input** at the top or focus it with Tab to check the capture source.
+
 ## Controller setup
 
 ### APEX 6 Pro
@@ -66,6 +68,8 @@ Use the dedicated 2.4 GHz receiver for the standard model or the **Phantom Blade
 3. Enable vibration in the game and check **Mix game rumble (experimental)**. You will get the game's own impacts alongside vibration generated from sound. Clear the checkbox for audio haptics alone.
 
 **Mixing is on for new setups.** Upgrades keep your saved settings and game slots. If an older profile has no mixing preference, mixing stays off until you check the box. **Reset Audio Haptics and mixing** also resets this output's audio settings.
+
+When mixing is on, your saved **Gain** also applies to game rumble. The default is 130%. **Intensity**, the strength curve and grip boost affect audio haptics only. You can still feel game rumble at zero Intensity.
 
 Grip boost starts at **150%**. Try 100% for more contrast between small effects and heavy impacts, or 200% if vibration feels weak. The maximum is 300%. Higher settings can make background noise more noticeable.
 
@@ -95,11 +99,11 @@ Keep your **DS5 Bridge Companion** button mappings while Pad5Light handles audio
 
 Disable in-game rumble and trigger effects. Stop mirroring and Trigger Lab previews. Keep the Bridge speaker enabled in Windows and play the game through your usual speakers or headset. Check the USB mode and output device in Pad5Light and select **Confirm & start**. Adjust strength with Gain in Pad5Light.
 
-Choose **Standalone** to run without Companion. [Firmware, USB modes and connection details](docs/USER_GUIDE_EN.md#bridge)
+Choose **Standalone** to run without Companion. This output targets **DS5 Bridge 2.0.1**. Kitsune firmware is unsupported. A speaker listed in Windows cannot confirm that the controller received haptics. [Firmware, USB modes and connection details](docs/USER_GUIDE_EN.md#bridge)
 
 ### XInputLight
 
-This output drives the two rumble motors of a controller that supports XInput vibration in Windows. For APEX 5 and VADER 5 Pro, use the dedicated 2.4 GHz receiver. If the wrong controller vibrates after reconnecting, check the XInput slot. This mode does not mix game rumble or control Flydigi triggers.
+This output drives the two rumble motors of a controller that supports XInput vibration in Windows. For APEX 5 and VADER 5 Pro, use the dedicated 2.4 GHz receiver. The XInput slot can change after reconnecting. Check the slot and controller before starting again. This mode does not mix game rumble or control Flydigi triggers.
 
 ### SwitchLight
 
@@ -109,9 +113,11 @@ Put the controller in Switch mode and pair it over Bluetooth in Windows. Select 
 
 For a racing game, try stronger suppression to keep steady engine noise in check. For an action game, adjust the curve to bring out small effects. Save each setup to a separate **game preset** and link its slot to the game executable. Loading a slot also restores the output selection and its settings. Saving a profile to the Studio dongle is a separate step.
 
+Selecting a slot during playback leaves the current output running. To apply a preset, use **Stop all → Load → Start**. If you see **Check field**, correct the value and check your output selection before starting.
+
 - **Battery** readings depend on the controller. A dash means the level is unavailable.
 - **Dark mode** takes effect immediately. Choose **Language / 언어 → English** and reopen the app to change languages. In a narrow window, look in the top menu. Some controls still use Korean labels.
-- **If vibration cuts out**, see [how to export an error log](docs/USER_GUIDE_EN.md#switchlight--apex-6-pro). When [reporting a problem](https://github.com/fnflwkd/Pad5Light/issues), include the model, connection, game and whether the buttons stopped responding too.
+- **If vibration cuts out**, see [XInputLight diagnostics](docs/USER_GUIDE_EN.md#xinput) or [SwitchLight and APEX error logs](docs/USER_GUIDE_EN.md#switchlight--apex-6-pro). When [reporting a problem](https://github.com/fnflwkd/Pad5Light/issues), include the model, connection, game and whether the buttons stopped responding too. Review the exported log before sharing it.
 
 ## License and source availability
 

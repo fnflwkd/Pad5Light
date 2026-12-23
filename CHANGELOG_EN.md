@@ -2,6 +2,10 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.8 — 2026-12-24
+
+- Improved compatibility and fixed bugs.
+
 ## Pad5Light 1.4.7 — 2026-12-20
 
 - Improved APEX 6 Pro receiver handling and added the Phantom Blade Zero (PBZ), Zenless Zone Zero (ZZZ) and Evangelion Ayanami Rei (EVA Rei) editions.

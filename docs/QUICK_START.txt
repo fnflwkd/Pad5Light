@@ -1,4 +1,4 @@
-Pad5Light 1.4.7  |  Windows x64
+Pad5Light 1.4.8  |  Windows x64
 
 English
 Extract the entire ZIP into a new folder. Keep _internal and the accompanying files.
