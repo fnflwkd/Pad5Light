@@ -1,6 +1,8 @@
 DS5Light 장치 설정·진단 / 현재 프로필 저장
 English instructions follow the Korean guide.
 
+아래 폴링레이트·자동 연결 해제·프로필 저장은 DS5Dongle-Studio 동글 설정입니다. DualSense를 PC에 USB로 직접 연결했다면 ‘DualSense · USB 유선’을 선택하세요. Studio 슬롯을 설정할 필요가 없습니다.
+
 DS5Light의 강도는 오디오햅틱 탭에서, 장치 옵션은 출력 설정 탭에서 조절합니다. ?에 마우스를 올리면 설명이 표시됩니다.
 1. 상단 연결 확인·설정 읽기는 현재 프로필을 먼저 표시한 뒤 슬롯과 강도를 읽습니다.
 2. Studio 영역에서 설정 다시 읽기를 누르면 폴링레이트, 자동 연결 해제 대기, 해제 안 함을 읽습니다.
@@ -26,6 +28,8 @@ DS5Light의 강도는 오디오햅틱 탭에서, 장치 옵션은 출력 설정 
 
 English
 DS5Light device settings, diagnostics and saving the current Studio profile
+
+The polling rate, idle timeout and profile slots below belong to the Studio dongle. If you plugged your DualSense directly into the PC, select DualSense · Wired USB. You can skip Studio profile setup.
 
 Select DS5Light in Pad5Light. Adjust strength in Audio haptics and device options in Output settings. Hover over a question mark for help. These controls apply to DS5Dongle-Studio.
 

@@ -15,6 +15,16 @@ The [Korean license](LICENSE.txt) governs original Pad5Light contributions. See 
 
 These four files include the PC adaptations and wrapper for [DS5Dongle-Studio audio processing](https://github.com/artzox/DS5Dongle-Studio/tree/76b2e0a762a6b0d73a9d512a68e2282fb29207cb). They retain the [MPL 2.0](https://www.mozilla.org/en-US/MPL/2.0/) file license and MIT notices for awalol and artzox. The auto-haptics work acknowledges loteran. The license texts accompany the Windows ZIP under `THIRD_PARTY/Studio-derived/`. The Pad5Light terms do not restrict the MPL rights in this source.
 
+## 유선 가상 DualSense / Virtual DualSense over USB
+
+Pad5Light는 [DualSense Zen v0.4.28](https://github.com/MaximumFreak/dsz/tree/6d60e23d0bdeaa38808ff74e4648463f4d6e3f64/crates/dsz/src/virt/usbip) (MIT)과 [usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/tree/55e1fa7f0c2157017b02dc1f3236e98169a535e4) (BSD-2-Clause)의 사용자 모드 코드 일부를 이식했습니다. Windows ZIP의 `THIRD_PARTY/wired-usbip/`에 파일별 변경 고지 `NOTICE.md`와 원문 `DSZ-MIT.txt`, `usbip-win2-BSD-2-Clause.txt`가 있습니다.
+
+Pad5Light adapted user-mode USB/IP code from these two projects for the virtual DualSense. The Windows ZIP includes the file-by-file changes and original licenses in the folder above. Keep those notices with the files.
+
+[usbip-win2 x64 원본 설치기](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)에 포함된 Microsoft Visual C++ 런타임에는 별도 조건이 적용됩니다. 같은 고지 폴더의 `VC-RUNTIME-KO.txt`와 `VC-RUNTIME-EN.txt`를 확인하세요. Sony VID 054C 사용 승인, 273바이트 HID 보고서 기술자 재배포 권한, 런타임을 포함한 설치기 전체의 재배포 권한은 각각 미확인입니다.
+
+The original usbip-win2 x64 installer includes the Microsoft Visual C++ runtime under [separate terms](https://aka.ms/VCRedistLicense). See the runtime notices above. Permission to use Sony VID 054C, redistribute the 273-byte HID report descriptor and redistribute the complete installer including the runtime remains unconfirmed. Installation consent grants no redistribution rights.
+
 ## 구성요소 및 변경 고지 / Components and modifications
 
 - **Studio.** Audio bridge functions derive from [DS5Dongle-Studio](https://github.com/artzox/DS5Dongle-Studio/tree/8613a5388baa77f8d9e389b20069d6918e3067a1). Pad5Light modified front-channel extraction. The MIT notice is in `_internal/vendor/LICENSE-Studio.txt`. Protocol and remapping references include [Studio 1.42.0](https://github.com/artzox/DS5Dongle-Studio/tree/0a91c07512a1f8a18cdb1990f00712a5a26680a5) and [DS5Dongle](https://github.com/awalol/DS5Dongle/releases/tag/v0.7.2-hotfix). The two Studio presets are examples supplied for redistribution.

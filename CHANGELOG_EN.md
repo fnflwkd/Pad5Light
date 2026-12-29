@@ -2,6 +2,48 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 1.4.9 — 2026-12-30
+
+### Wired DualSense support over USB
+
+Connect your DualSense to your PC with a USB cable to feel game audio as vibration. No dongle is needed.
+
+#### Direct connection
+
+Keep the standard DualSense button layout and adjust the strength and sensitivity of audio haptics without installing any extra drivers.
+
+#### Virtual DualSense mode
+
+Games recognize your controller as a DualSense. You can use **audio haptics and remapping** together.
+
+> While the virtual DualSense is connected, supported games can still use **native haptics, adaptive triggers and the controller speaker** even if you **turn off audio haptics in Pad5Light**. Remapping and game rumble stay active too.
+
+- Add audio haptics to the game's regular rumble. When the game sends native haptics, those effects take priority.
+- Adjust game rumble and native haptics independently in real time, **each from 0% to 200%**. You can also adjust the controller speaker volume separately.
+- Assign controller buttons, keystrokes or mouse actions to buttons and touchpad swipes. Turbo, toggle and remapping presets are also available.
+
+**This mode requires the usbip-win2 and HidHide drivers.** To install them, go to **Output settings → DualSense remap setup → Check and install drivers**.
+
+For native haptics, we recommend setting the virtual controller to **four channels (front and rear)** in Windows sound settings.
+
+#### Xbox compatibility mode
+
+Use your DualSense as an **Xbox 360 controller** in games that only support Xbox controllers.
+
+- Add audio haptics to game rumble. Adjust game rumble independently of audio haptics in real time **from 0% to 100%**.
+- Assign Xbox buttons, keystrokes or mouse actions to buttons and touchpad swipes. Turbo, toggle and remapping presets are also available.
+- Remapping and game rumble stay active when you turn off audio haptics.
+
+**This mode requires the ViGEmBus driver.** You only need HidHide if you want to hide the physical controller to prevent duplicate input.
+
+### Other improvements
+
+- **DS5BridgeLight** now supports audio haptics alongside Kitsune Input. When you use Companion, Pad5Light automatically selects the output if only one is available.
+- Improved device detection and compatibility for the **APEX 6 Pro Zenless Zone Zero (ZZZ) Edition** and **Phantom Blade Zero (PBZ) Edition**.
+- Brief delays in replies from the **APEX 6 Pro** dedicated receiver are less likely to interrupt vibration.
+
+[Wired DualSense setup guide](docs/USER_GUIDE_EN.md#usb)
+
 ## Pad5Light 1.4.8 — 2026-12-24
 
 - Improved compatibility and fixed bugs.
@@ -62,23 +104,34 @@ Adjust vibration strength with **Gain in Pad5Light**. Leave Companion’s haptic
 
 ## Pad5Light 1.4.5 — 2026-12-13
 
-- Stopping vibration now takes priority during shutdown. Fixed stale output and cancelled jobs taking effect during transitions.
-- Improved automatic audio device selection, game capture timing, Switch frame deadlines, APEX 6 Pro identification and cleanup, and virtual Xbox device discovery.
-- The last error can be exported after restarting. Improved settings conflict protection and reduced multichannel processing and UI overhead.
-- Adjust response curves live on XInput, both Switch modes and APEX 6 Pro. Existing default curves remain unchanged.
+**Stability and performance**
+
+- Pad5Light now stops vibration first when shutting down. Switching outputs no longer replays old vibration or applies previously cancelled changes.
+- Fixed errors in automatic audio input selection and tightened timing checks so stale audio from a selected game cannot trigger vibration.
+- Refined the timing of Switch vibration stops when input is delayed. Improved APEX 6 Pro identification and disconnect handling, and fixed how virtual Xbox mode handles errors during device discovery.
+- You can export the last error and the steps taken to stop output even after restarting Pad5Light. Improved protection against overwriting settings and reduced CPU usage during multichannel audio processing and screen updates.
+
+**Features and interface**
+
+- Adjust vibration response curves in real time on XInput, both Switch modes (linear and rotary) and APEX 6 Pro. Existing default curves remain unchanged.
 - Game presets store output settings and strength for all six modes. New configurations enable PC suppression at 55%. Existing choices are retained.
 - Redesigned the interface.
 
-Older presets are backed up before conversion. Earlier versions cannot read the new format. The development suite passed 2,259 checks. Physical controller behavior and reported interruptions still need field verification.
+**Notes**
+
+Pad5Light automatically backs up older presets before converting them. Earlier versions cannot read the new format. We checked bug reports against the 1.4.4 source code. The update passed 2,259 automated checks. Further hardware testing is needed to confirm how each controller behaves and whether the reported interruptions are resolved.
 
 ## Pad5Light 1.4.4 Beta — 2026-12-04
 
-- Issue #4: Retry a missed APEX 6 Pro receiver identity reply and resume on the same controller. Increase grip output at 200%.
-- Automatically apply rotary curve 1.3 to reduce faint buzzing from quiet background audio. Hardware verification is needed.
+- Addressed issue #4. If the APEX 6 Pro receiver fails to respond once, Pad5Light checks that the same controller is still connected and resumes vibration.
+- Strengthened vibration that felt too weak at 200% grip boost on the APEX 6 Pro.
+- XInputLight and SwitchLight’s rotary mode now apply a response curve of 1.3 automatically to reduce faint, continuous buzzing from quiet background sounds. Existing users do not need to change any settings.
+
+Hardware verification is still needed.
 
 ## Pad5Light 1.4.3 Beta — 2026-12-04
 
-Patch for GitHub issues #2 and #3 covering SwitchLight output, rotary rumble and APEX 6 Pro receiver discovery and output. Hardware verification required.
+Fixed SwitchLight output interruptions and rotary motor vibration, along with APEX 6 Pro receiver discovery and output handling (GitHub issues #2 and #3). Hardware verification is still needed.
 
 ## Pad5Light 1.4.2 Beta — 2026-12-03
 
@@ -86,7 +139,7 @@ Patch for GitHub issues #2 and #3 covering SwitchLight output, rotary rumble and
 
 ## Pad5Light 1.4.1 Beta — 2026-12-03
 
-- Added separate Bluetooth Switch outputs for linear and rotary motors.
+- Added separate outputs for linear and rotary motors on Bluetooth Switch-compatible controllers. Choose either one directly from the output list.
 - Added grip audio haptics for APEX 6 Pro via its dedicated receiver.
 - Added Audio Haptics preset reset to each PC output settings panel.
 
@@ -98,7 +151,7 @@ Hardware compatibility and haptic quality of the new outputs are still under eva
 
 ### Added since DS5Light 1.3.3
 
-- **Studio, Bridge and XInput in one window.**
+- **Studio, Bridge and XInput in one window.** Select your output without leaving the main window.
 - **Bridge audio haptics** with supported firmware and required settings.
 - **XInput audio haptics**, converting game audio into two-motor vibration.
 - **Separate output settings** retained when switching between routes.
@@ -108,7 +161,7 @@ Hardware compatibility and haptic quality of the new outputs are still under eva
 
 - Output switching, global stop and error handling.
 - Numeric readability, initial window size and compact output selection.
-- New name/icon and bilingual user guides.
+- New name and icon, with user guides in Korean and English.
 - Existing Studio settings, remapping, Xbox compatibility and driver installation prompts retained.
 
 Bridge/Flydigi hardware compatibility and feel remain under validation. XInput native-game-rumble mixing and Flydigi-specific triggers are not yet supported. See the [user guide](docs/USER_GUIDE_EN.md) for requirements.

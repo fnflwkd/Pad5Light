@@ -2,6 +2,8 @@
 
 # Pad5Light DS5Light 리매핑
 
+이 문서는 **DS5Dongle-Studio 동글**의 리매핑과 프로필 저장을 다룹니다. PC에 USB로 연결한 DualSense는 [유선 리매핑 안내](docs/USER_GUIDE_KO.md#usb)를 따르세요. 유선에서는 가상 DualSense 또는 Xbox 호환 모드에서 버튼과 스와이프를 바꿀 수 있습니다. 직접 연결 모드는 기본 배치를 유지합니다.
+
 DS5Light를 선택하고 오디오를 정지한 뒤 **연결 확인·설정 읽기**를 누릅니다. Studio 정보와 리매핑을 순서대로 읽습니다. **프로필 불러오기**가 완료되면 리매핑을 다시 읽습니다. **리매핑** 탭에서 버튼, 스와이프, 입력 테스트를 이용하세요. 다른 Studio 포털은 닫아 주세요.
 
 1. 패드 그림에서 바꿀 버튼을 클릭합니다.
@@ -122,6 +124,8 @@ Xbox 사용 중 키보드/마우스 리맵 적용 시 Windows 인터페이스가
 
 ## English guide
 
+This guide covers remapping and saving profiles on a **DS5Dongle-Studio dongle**. If your DualSense is plugged into the PC, follow the [USB remapping guide](docs/USER_GUIDE_EN.md#usb). Virtual DualSense and Xbox compatibility both support button and swipe mappings. Direct keeps the original controls.
+
 ### Remap a button in Pad5Light
 
 Select **DS5Light**, stop audio haptics and close any other Studio portal. Choose **Check connection and read settings** (연결 확인·설정 읽기). Pad5Light reads Studio settings first, then the button mappings. Loading a Studio profile refreshes the mappings. Open **Remapping** (리매핑) to edit buttons, assign swipes or test inputs.
@@ -161,7 +165,7 @@ Slide one finger about a quarter of the width or height, then lift it without cl
 
 Open **Turbo and Toggle** (터보·토글 열기) while Xbox compatibility mode is forwarding input. Choose the original button or a supported one-finger swipe on the diagram. **Turbo** alternates press and release while the button is held. **Toggle** holds an action until you repeat the input. With both options enabled, a second press or swipe stops the repeated action.
 
-These PC controls apply to ordinary controller outputs in Xbox mode. Direct DualSense output, keyboard, mouse, gyro and complex macros are outside their scope. The app releases held actions when settings change, input pauses, the device disconnects or the app closes. See [Xbox compatibility](XBOX_KO.txt) for setup.
+These PC controls apply to ordinary controller outputs in DS5Light's Xbox mode. Direct DualSense output, keyboard, mouse, gyro and complex macros are outside their scope. The app releases held actions when settings change, input pauses, the device disconnects or the app closes. See [Xbox compatibility with Studio](XBOX_KO.txt#L101) for setup.
 
 ### Gyro controls
 

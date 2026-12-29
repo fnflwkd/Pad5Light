@@ -2,6 +2,8 @@
 
 [한국어](SETUP_KO.md) · [Pad5Light user guide](docs/USER_GUIDE_EN.md)
 
+These profiles and firmware instructions apply only to **DS5Light with a DS5Dongle-Studio dongle**. For a controller plugged directly into your PC, follow the [DualSense USB guide](docs/USER_GUIDE_EN.md#usb). For a Kitsune dongle, see [Kitsune Input with DS5BridgeLight](docs/USER_GUIDE_EN.md#kitsune).
+
 ## First-time walkthrough
 
 Have a Studio-compatible dongle, DualSense, Windows PC and the extracted release ZIP ready. Existing Studio users can skip firmware installation.

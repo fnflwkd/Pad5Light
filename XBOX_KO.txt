@@ -1,7 +1,7 @@
 DS5Light Xbox 360 호환 모드 · 게임 진동과 오디오햅틱
 English guide available below. On GitHub, jump to line 101 or search for “Xbox 360 compatibility in DS5Light”.
 
-사용 방법
+DS5Dongle-Studio 동글 사용 방법
 
 1. Pad5Light에서 DS5Light 모드와 Pico 2 W 장치를 선택한다.
 2. 오른쪽 위의 Xbox 호환 모드 스위치를 켜고 실행 상태를 확인한다.
@@ -11,7 +11,7 @@ English guide available below. On GitHub, jump to line 101 or search for “Xbox
 
 현재 범위와 동시 사용
 
-- 현재 앱에서 열거되는 Studio 1.42+ Pico USB 경로를 지원한다. Windows 직접 Bluetooth/직접 USB DualSense는 이 모드의 지원 대상이 아니다.
+- 이 안내는 Studio 1.42 이상을 사용하는 Pico 전용이다. Windows에 Bluetooth로 직접 연결한 패드는 지원하지 않는다. PC에 USB로 연결한 DualSense는 ‘DualSense · USB 유선’ → ‘XBOX호환모드 (리매핑)’를 선택한다. 유선 Xbox에는 ViGEmBus가 필요하고, 실물 패드를 숨길 때만 HidHide가 추가로 필요하다.
 - Xbox 모드에서는 오디오햅틱을 정지한 뒤 리매핑 탭에서 기존 Xbox 출력을 이용해 입력을 테스트할 수 있다. PC 음소거 단축키 감시는 중지한다. Pico 펌웨어의 기존 키보드 리매핑은 변경하지 않는다.
 - 장치 설정 작업 동안 Xbox 입력을 중립으로 두고 종료되면 새 입력을 전달한다. 장치 변경/연결 끊김/오류/앱 종료 시 가상패드를 정리한다. 재연결은 다시 켜는 방식이며 자동으로 다른 패드를 선택하지 않는다.
 - DSX/DS4Windows/Steam Input의 동일 장치 Xbox 변환을 동시에 켜지 않는다.
@@ -99,6 +99,8 @@ DualSense 입력/rumble 프로토콜 참고: https://github.com/libsdl-org/SDL/b
 
 -----------------------------------
 Xbox 360 compatibility in DS5Light
+
+These steps cover the DS5Dongle-Studio dongle. If your DualSense is plugged directly into the PC, select DualSense · Wired USB → Xbox compatibility (Remapping). The wired Xbox mode requires ViGEmBus. You need HidHide only if you choose to hide the physical controller.
 
 Getting started
 

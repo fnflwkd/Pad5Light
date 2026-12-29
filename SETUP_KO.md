@@ -2,6 +2,8 @@
 
 [English](SETUP.md) · [Pad5Light 사용법](docs/USER_GUIDE_KO.md)
 
+아래 펌웨어와 프로필 설정은 **DS5Dongle-Studio 동글을 쓰는 DS5Light 전용**입니다. 패드를 PC에 직접 연결했다면 [DualSense USB 유선 안내](docs/USER_GUIDE_KO.md#usb)를, Kitsune 동글을 쓴다면 [DS5BridgeLight와 Kitsune Input 병용 안내](docs/USER_GUIDE_KO.md#kitsune)를 따르세요.
+
 ## 처음이라면 이 순서로 진행하세요
 
 준비물은 Studio 지원 동글, DualSense, Windows PC와 이 배포 ZIP입니다. 이미 Studio를 쓰고 있다면 1번의 설치 과정은 건너뛰세요.
