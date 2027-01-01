@@ -1,0 +1,85 @@
+Pad5Light 2.0.0 | Xbox 360 compatibility with Studio
+한국어 안내 → XBOX_KO.txt
+
+Which connection are you using?
+
+• For a Pico 2 W running DS5Dongle-Studio over USB, follow the steps below. Xbox forwarding requires Studio 1.42 or later, ViGEmBus and HidHide. Standard Studio use needs neither driver.
+• If you plugged a DualSense directly into your PC, choose Connection → DualSense · Wired USB, then select Xbox mode on Home. Wired Xbox needs ViGEmBus and uses HidHide only if you hide the physical controller. Skip the Studio Mix and Pico profile steps. See the wired section in docs/USER_GUIDE_EN.md.
+• A controller paired directly with Windows over Bluetooth cannot use this Studio relay.
+
+Before starting your game
+
+1. Close the game. Disable Xbox conversion and HidHide hiding for this controller in DSX or DS4Windows, then close that app. Check that Steam Input is not also converting the same controller.
+2. Run Pad5Light with normal permissions. In Connection → DS5Light · Studio · Pico 2 W, select Read device and verify the dongle and current profile.
+3. Turn on the Xbox switch on Home or Connection. Do this even if you selected Studio Xbox compatibility in the tutorial. Once ready, the app hides the physical input from the selected Pico and forwards it to a virtual Xbox 360 controller.
+4. Review any driver prompts. If Windows needs no restart and the selection is unchanged, Pad5Light checks readiness and tries to connect. After a restart or a device change, verify the original device and turn the switch on again yourself.
+5. When input forwarding starts, launch the game and choose the Xbox 360 controller. To add vibration from sound, start audio haptics separately on Home.
+
+Stopping audio haptics alone can leave Xbox forwarding active. Turn off the Xbox switch to end forwarding. To stop everything, select Stop all at the top and wait for cleanup. Pad5Light cleans up the virtual controller on device changes, disconnection, errors and exit. It never switches to another controller automatically.
+
+Combining game rumble with audio haptics
+
+Read the actual settings on your selected dongle. To feel both effects, check all three conditions.
+
+1. Set Studio Auto-Haptics to Mix (1).
+2. Set Converted Rumble Strength above zero.
+3. Run Xbox forwarding and audio haptics together in Pad5Light.
+
+Normal Xbox rumble travels through ViGEm and USB to the Pico. Studio firmware combines the effects. Replace (2) keeps only audio haptics. OFF (0) uses ordinary rumble and prevents Studio audio haptics from starting.
+
+The reference Audio-Haptics profile uses Mix (1) and a converted rumble strength of 50. Converted rumble can still work with mix_native_level at zero. Turning on Xbox mode leaves these settings and saved profiles unchanged. Avoid sending vibration to the same controller from another app.
+
+Preparing and removing drivers
+
+• Open Home → Xbox settings or Connection → Manage Xbox 360, then choose Check/install drivers. You can prepare the drivers without a Pico. This check leaves Xbox mode off and does not hide your physical controller.
+• Working installations are reused. The bundled versions are ViGEmBus 1.22.0 and HidHide 1.5.230. ViGEmBus is no longer maintained. Pad5Light uses its bundled DS5LightViGEmClient DLL without a separate conversion app or server.
+• The app checks file size, SHA-256 and publisher signature before installation. Read each notice and license. Continue only if you agree. Verify the requested action and publisher in the Windows administrator prompt. If you decline or verification fails, Xbox forwarding stays unavailable. You can still use regular Studio audio haptics separately.
+• Cancelling startup skips remaining steps. Allow a running installer to finish. Pad5Light never forces a restart. Code 3010 requires a restart. Codes 1223 and 1602 indicate cancellation. Even after code 0, the app checks actual readiness.
+• Progress and elapsed time in the management window indicate activity. They do not predict a completion percentage. Use Copy log for recent entries. Windows installer logs are under %LOCALAPPDATA%\DS5Light\logs. Review paths and device details before sharing them.
+
+To remove a driver, close games and other conversion apps. Select Stop all and wait for cleanup and visibility recovery. Open Diagnostics → Driver setup → Remove drivers… and verify the product and version. Select Remove… for just the driver you no longer need. Removal may also disable virtual input or hiding in DSX, DS4Windows and other apps. Keep any driver still needed by another app.
+
+A valid older installation can show Origin unknown. For Other version or conflict or Unverified, check Installed apps in Windows. The usbip-win2 driver is for Virtual DualSense over wired USB. Switching to Xbox does not require removing or reinstalling it.
+
+Remapping, turbo and input testing
+
+• In Remap, choose the original button or swipe, then open Turbo and toggle. For Studio, configure these controls while Xbox input is being forwarded. They can be unavailable during connection, settings changes or shutdown.
+• Turbo repeats a button while held. Toggle holds an action until you press again. Combine them for continuous repeats. Swipe again in the same direction to stop a latched swipe. PS, Mute and the eight one-finger swipes qualify when mapped to regular pad outputs. Inputs targeting one output are combined after individual processing.
+• The Pico handles keyboard, mouse and gyro actions. PC turbo and toggle also exclude two-finger swipes and complex macros. Combinations the PC cannot interpret keep their existing Pico output.
+• Settings changes, input pauses, disconnection and exit release held actions. Xbox input briefly returns to neutral during device operations, then resumes with fresh input. Turning Xbox off and on in one session keeps the turbo and toggle choices. Exiting the app resets them.
+• Stop audio haptics and select Remap → Test input to see the Xbox buttons sent to the game and identifiable Pico keyboard events. Ending the test leaves forwarding active. On Xbox shutdown, the app checks and restores the Pico mapping states it changed temporarily.
+
+Duplicate input or a missing physical controller
+
+1. If the problem affects one game, check its controller selection, Steam Input and other conversion apps. Reopen the game after enabling Xbox.
+2. If startup fails, the app exits unexpectedly or the controller stays hidden after shutdown, reconnect the original Pico. Open Connection → Manage Xbox 360 → Troubleshooting tools → Troubleshoot Xbox 360 mode. You can also start from Diagnostics → Driver setup → Manage and troubleshoot Xbox 360….
+3. The first check is read-only. Review the suggested action and its effects before confirming recovery. Select Check again afterward and verify that Windows can see the original controller. Archiving a damaged record alone does not restore visibility.
+
+Pad5Light keeps the previous inactive hiding list, hides only the selected Pico during use, then restores the original list and disabled state. It preserves other apps on the access list. If an external app changes the list or inverse mode, Pad5Light keeps its recovery record and avoids overwriting those changes. Leave other hiding tools closed during recovery.
+
+HidHide tools
+
+• A stopped Watchdog can be normal. Consider Start Watchdog only if HidHide status checks fail and diagnostics recommend it. Stop Watchdog stops the running service. Set service startup to manual changes automatic startup without stopping an active service.
+• Other apps share Watchdog. Changes require confirmation and administrator approval. Turning Xbox off or closing the app leaves Watchdog running if you started it. Recheck its state after troubleshooting.
+• Check for updates verifies and launches the official updater for one online check. After an install or update, Pad5Light disables updater autostart and checks startup entries and scheduled tasks. You can disable an older registration separately with consent. If this fails, retry the autostart change alone. It leaves the driver and Watchdog unchanged.
+
+Stopping and checking performance
+
+With Xbox off there is no dedicated Xbox input thread. When active, one thread waits up to 8 ms at a time for HID input. New reports are handled as they arrive. Identical Xbox states are skipped. Sustained rumble is refreshed about every 100 ms to stay within Studio's 300 ms timeout. Periodic transmission stops at zero. The rumble reports leave LEDs, volume, microphone and trigger settings unchanged.
+
+Queue overflow or a reception error stops forwarding. If a stop or cleanup is unconfirmed, keep the original dongle connected and retry cleanup. A slow driver can delay shutdown. In your game, check for duplicate input, button release, centered sticks, both triggers and lingering vibration after stopping. Strength, latency and CPU load vary by game and hardware.
+
+References and notices
+Device settings  DEVICE_SETTINGS_EN.txt
+Remapping  REMAPPING_EN.md
+Installation  SETUP.md
+Release page  https://github.com/fnflwkd/Pad5Light/releases/tag/v2.0.0
+ViGEmClient  https://github.com/nefarius/ViGEmClient
+ViGEmBus  https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0
+Bundled installer  https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe
+SHA-256  89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a
+HidHide  https://github.com/nefarius/HidHide/releases/tag/v1.5.230.0
+DualSense reports  https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c
+Studio mixing  https://github.com/artzox/DS5Dongle-Studio/blob/0a91c07512a1f8a18cdb1990f00712a5a26680a5/src/state_mgr.cpp
+See also src/audio.cpp, src/main.cpp and src/utils.h at the same revision.
+For modification notices and licenses, see THIRD_PARTY/DS5Light-ViGEm and _internal/vendor/vigem/NOTICE.txt in the Windows ZIP.

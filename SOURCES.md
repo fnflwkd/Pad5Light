@@ -4,6 +4,14 @@ Pad5Light(구 DS5Light)의 자체 창작 부분에는 배포본의 한국어 라
 
 The [Korean license](LICENSE.txt) governs original Pad5Light contributions. See the [English translation](LICENSE_EN.txt) and [distribution guide](DISTRIBUTION_POLICY_KO.md). Third-party and separately licensed material retains its own terms. Keep the accompanying notices, modifications, applicable source and runtime vendor files when redistributing the Windows ZIP.
 
+## 2.0.0 사용자 인터페이스 / User interface
+
+Pad5Light 2.0.0은 Qt 6.8.3(Core, GUI, Widgets, SVG, Network), PySide6-Essentials 6.8.3, Shiboken6 6.8.3을 LGPLv3 조건으로 사용합니다. Windows ZIP의 `THIRD_PARTY/Qt/`에 라이선스 전문, 제3자 고지, 원본 소스 주소와 해시, 호환 라이브러리 교체 방법이 있습니다. 이 라이브러리의 수정과 교체, 수정 사항을 디버깅하기 위한 역공학은 제한하지 않습니다. Lucide 및 Feather 아이콘 고지는 `THIRD_PARTY/Qt/Artwork/`에 있습니다. 컨트롤러 이미지는 AI로 제작한 설명용 그림이며 제조사의 공식 사진이 아닙니다.
+
+The Windows ZIP includes Qt (Core, GUI, Widgets, SVG and Network), PySide6-Essentials and Shiboken6, all version 6.8.3 under LGPLv3. See `THIRD_PARTY/Qt/` for license texts, attributions, source locations, hashes and instructions for using compatible replacement libraries. You may modify and replace these libraries and reverse engineer the application to debug your changes. The Artwork subfolder contains the Lucide and Feather notices. Controller illustrations are AI-generated. They do not imply manufacturer endorsement.
+
+**6.8.3 원본 소스 / Library source downloads** · [Qt Base](https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.zip) · [Qt SVG](https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtsvg-everywhere-src-6.8.3.zip) · [PySide6 and Shiboken6](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.8.3-src/pyside-setup-everywhere-src-6.8.3.zip)
+
 ## Studio 소스 제공 / Studio source availability
 
 | Windows ZIP | 해당 버전의 소스 위치 / Matching source |

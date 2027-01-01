@@ -2,6 +2,12 @@
 
 [한국어](CHANGELOG.md)
 
+## Pad5Light 2.0.0 — 2027-01-02
+
+- Redesigned the user interface
+- Added Tutorial mode
+- Fixed minor bugs and improved stability
+
 ## Pad5Light 1.4.9 — 2026-12-30
 
 ### Wired DualSense support over USB

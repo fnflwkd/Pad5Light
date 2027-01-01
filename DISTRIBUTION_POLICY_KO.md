@@ -18,6 +18,8 @@ Pad5Light(구 DS5Light)의 자체 창작 부분에 적용되는 라이선스 1.1
 
 자체 개발 소스는 비공개로 관리합니다. 재배포 시 [제3자 고지와 해당 소스](SOURCES.md)를 유지하세요. Studio 유래 MPL-2.0 파일에 대한 권리는 그대로 보장됩니다. 이미지·아이콘과 상표에는 별도의 권리가 적용됩니다.
 
+유선 가상 DualSense용 usbip-win2 설치기에 Microsoft VC++가 포함된 경우, 이 안내의 무료 재배포 허락은 해당 런타임에 적용되지 않습니다. [유선 고지](SOURCES.md)를 보존하고, 별도 배포 권한과 수신자 보호 조건을 확인한 뒤에만 설치기가 든 묶음을 전달하세요.
+
 ## English
 
 This is a summary of license 1.1 for original contributions to Pad5Light, formerly DS5Light. The license included with each distribution governs. Terms for previous distributions, including 1.4.7, remain unchanged.
@@ -35,3 +37,5 @@ This is a summary of license 1.1 for original contributions to Pad5Light, former
 A compatibility discussion, bug report or test file does not by itself authorize paid integration. When requesting permission, identify the component, product, intended use, distribution method and paid offering. Obtain written approval from the relevant rights holder.
 
 The project keeps its own application source private. Preserve the [third-party notices and applicable source](SOURCES.md) when redistributing. Rights in the Studio-derived MPL-2.0 files remain intact. Images, icons and trademarks are subject to separate rights.
+
+The Microsoft VC++ runtime inside the usbip-win2 installer is subject to separate terms. Preserve the [wired notices](SOURCES.md) and verify the applicable distribution rights and recipient protections before sharing any package containing it.

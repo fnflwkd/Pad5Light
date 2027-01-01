@@ -2,6 +2,12 @@
 
 [English](CHANGELOG_EN.md)
 
+## Pad5Light 2.0.0 — 2027-01-02
+
+- 사용자 인터페이스 전면 개편
+- 튜토리얼 모드 추가
+- 기타 오류 수정 및 안정성 개선
+
 ## Pad5Light 1.4.9 — 2026-12-30
 
 ### DualSense USB 유선 모드 추가

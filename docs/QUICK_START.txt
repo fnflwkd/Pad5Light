@@ -1,158 +1,84 @@
-Pad5Light 1.4.9  |  Windows x64
+Pad5Light 2.0.0  |  Windows x64  |  English / 한국어
 
-English
-Extract the entire ZIP into a new folder. Keep _internal and the accompanying files.
-Open Pad5Light.exe as a standard user. To change languages, choose
-Language / 언어 → English and reopen the app.
-The menu is at the bottom left, or at the top of a narrow window.
+ENGLISH
 
-1. Choose an output and a controller.
-2. Select Whole device or, where available, Selected game only (Windows build
-   20348 or later). Stereo input works as is. Only multichannel input has
-   extra channels to mix. Use Automatic (recommended) where supported.
-3. Select Start audio haptics. Press Esc to stop all Pad5Light outputs.
-   If cleanup is incomplete, check the original controller connection and
-   select Retry cleanup. Wait for cleanup before starting another output.
+1. Extract the entire Pad5Light-2.0.0-Windows-x64.zip into a new folder.
+   Keep _internal and the other files together. Run Pad5Light.exe as a standard
+   user. For English, click EN at the top of the Korean UI and reopen the app.
+2. Open Tutorial. Choose Set up for the first time or Quick start. Check the
+   controller, connection and audio source. You can also use Connection directly.
+3. On Home, choose Device audio and the speakers or headset you listen through.
+   Game only requires Windows build 20348 or later. Start the game, refresh the
+   list and pick the game executable. There is no automatic fallback.
+4. Check the selected pad. Click Start audio haptics. Use Stop all or Esc to
+   end all Pad5Light output. Wait for cleanup before switching. If it fails,
+   check the original controller and select Retry cleanup.
 
-DualSense · Wired USB
-Close the game. Connect one standard DualSense by USB. In Audio haptics,
-choose one mode. For app haptics, choose Whole device and select your usual
-speakers or headset manually. Do not capture the controller's own audio.
+DualSense over USB
+Close the game. Connect one standard DualSense with a USB data cable.
+• Direct needs no extra driver. Start app haptics before opening the game.
+• For Virtual DualSense or Xbox mode, choose Connect in the tutorial or click
+  the mode on Home. "Apply only" sets your choices without connecting.
+  Virtual DualSense needs usbip-win2 and HidHide. Xbox mode needs ViGEmBus
+  and uses HidHide only if you choose to hide the physical controller.
+• Before installation, save your work and finish USB transfers. Check the terms
+  for each missing component. Cancel if verification fails or the publisher is
+  unexpected. If both virtual drivers are missing, accept the three agreements
+  to install them in sequence. Windows may ask for approval twice. Restart once
+  when prompted, then click the mode again on Home.
+• Confirm the connection before opening the game. Remapping and game effects
+  work with app haptics off. Virtual DualSense uses Device audio only for app
+  haptics. Never capture controller speakers. For native haptics, check the
+  four-channel setup in the guide. If you hear noise, stop playback and press Esc.
 
-• Direct uses the original controls and needs no extra driver. Start audio
-  haptics before the game. If another app controls the motors, turn off
-  Restore haptics on Direct start in Output settings → Advanced. The default
-  startup request can interrupt rumble.
-• Virtual DualSense (Remapping) requires usbip-win2 and HidHide. It temporarily
-  hides the physical controller. In supported games, native haptics, adaptive
-  triggers and the pad speaker work even with app haptics off.
-  Adjust game rumble and native haptics separately from 0–200% (100% is
-  original). High levels can clip. Native haptics take priority even at 0%.
-  Pad speaker volume (0–100%) also affects audio routed to headphones. Start low.
-• Xbox compatibility (Remapping) presents an Xbox 360 controller via ViGEmBus.
-  HidHide is optional. Confirm each time you hide the physical controller
-  to prevent duplicate input. Game rumble is adjustable from 0–100%.
-  Xbox receives two motor levels only, with no separate haptics or speaker.
+Other connections
+• Studio requires a DS5Dongle-Studio dongle. Check its active profile.
+• Bridge or Kitsune Input requires a separate playback device. Check the host
+  and app settings in the guide before starting. Stop other outputs separately.
+• Recheck the XInput slot after reconnecting. For SwitchLight, use Bluetooth
+  and choose Linear or Rotary to match the controller.
+• APEX 6 Pro requires its dedicated 2.4 GHz receiver. Turn off X-Haptics
+  globally and for the game in Space Station. Game rumble mixing is experimental.
 
-For Virtual DualSense drivers, open Output settings → DualSense remap setup →
-Check and install drivers. For Xbox, follow the in-app driver prompts.
-Save your work and finish USB transfers first. Use the app to install missing
-drivers only. Review and accept the applicable driver and VC++ terms separately.
-Cancel if verification fails or the UAC publisher is unknown or unexpected.
-Restart Windows after installation, then check the drivers again.
-
-Both remapping modes connect with app haptics off. Confirm the prompts and
-check the connection before opening the game. Use Test input to check buttons
-and touchpad swipes. You can map controller, keyboard and mouse actions,
-use turbo or toggle, and save presets. Start/Stop audio haptics affects only
-the app effect. Remapping and game rumble stay active. Use the red Disconnect
-button and wait for cleanup before changing modes. After reopening Pad5Light,
-select the mode again to reconnect.
-
-For native game haptics, keep Virtual DualSense connected and close the game.
-In Windows Sound → Playback, select the newly added Wireless Controller →
-Configure → Quadraphonic (front and rear), then reconnect it in Pad5Light.
-Leave it unchanged if unsure which device is virtual. Stereo still supports
-input and remapping, but native game haptics may be weak or absent.
-If you hear noise, press Esc and stop playback immediately.
-
-APEX 6 Pro, PBZ, ZZZ and EVA Rei
-Use the dedicated 2.4 GHz receiver. Turn off X-Haptics in Space Station.
-Select the receiver in Output settings. Mix game rumble is experimental and
-on for new profiles. Check the box to enable it after upgrading.
-If the receiver does not respond, stop all output and finish cleanup before
-turning mixing off and starting again for audio only.
-
-DS5BridgeLight → Audio haptics
-Enable the dongle speaker in Windows. Use a separate default playback device.
-Stop in-game rumble, trigger effects, mirroring, tests and previews.
-• DS5 Bridge 2.0.1: use Standalone in DS mode with control access, or choose
-  With Companion. Check the controller and USB mode. Set Haptics to 100%,
-  Audio Haptics (Reactive) and Controller Quiet off. Keep your Companion remaps.
-• With Kitsune Input: check the Kitsune app, Pico 2 W, one standard DualSense
-  and the current host. Set Haptics on at 100%. Turn off Stereo, Labs Audio
-  Haptics, boost and conversion. Close other audio sessions on the dongle.
-  XSX is unsupported. Manage remapping and triggers in Kitsune Input.
-With either companion app, a single verified output is selected automatically.
-Check it before pressing Start audio haptics. Before switching hosts, press Esc
-and wait for cleanup. Rescan after reconnecting. Stop other apps separately.
-
-Other outputs
-• DS5Light: choose the Studio dongle. Follow the app's Xbox driver prompts.
-• XInputLight: check the controller slot again after reconnecting.
-• SwitchLight: connect via Bluetooth, check Switch Pro rumble support and
-  select Linear or Rotary motors. Both modes use audio only.
+Full guide
+https://github.com/fnflwkd/Pad5Light/blob/v2.0.0/docs/USER_GUIDE_EN.md
 
 한국어
-ZIP 전체를 새 폴더에 풀고 일반 권한으로 Pad5Light.exe를 실행하세요. _internal과 동봉 파일을 유지하세요.
-왼쪽 아래 또는 좁은 창 상단에서 Language / 언어 → 한국어를 선택한 뒤 앱을 다시 열면 언어가 바뀝니다.
 
-1. 출력 방식과 패드를 선택하세요.
-2. 장치 전체 또는 지원되는 출력에서 선택한 게임만(Windows 빌드 20348 이상)을 고르세요.
-   스테레오 입력은 그대로 쓰세요. 추가 채널 합산은 다채널 입력에서만 적용됩니다.
-   자동 선택 (권장)을 지원하는 출력은 시작할 때마다 형식을 확인합니다.
-3. 오디오햅틱 시작을 누르세요. Esc로 Pad5Light의 모든 출력을 멈춥니다.
-   정리 미완료 시 원래 패드 연결을 확인하고 정리 재시도를 누르세요.
-   정리가 끝나기 전에는 다른 출력을 시작하지 마세요.
+1. Pad5Light-2.0.0-Windows-x64.zip 전체를 새 폴더에 푸세요. _internal과 동봉 파일을
+   그대로 두고 일반 권한으로 Pad5Light.exe를 실행하세요. 영어 화면에서 한국어로 바꾸려면
+   상단 KO를 누른 뒤 앱을 다시 여세요.
+2. 튜토리얼에서 처음 사용합니다 또는 빠른 시작을 선택하고 패드·연결 방식·캡처 범위를
+   확인하세요. 연결 화면에서 직접 고를 수도 있습니다.
+3. 홈에서 장치 전체를 누르고 평소 듣는 스피커나 헤드셋을 고르세요. 「선택한 게임만」은
+   Windows 빌드 20348 이상에서 지원합니다. 게임을 실행하고 목록을 새로고침한 뒤
+   게임 실행 파일을 선택하세요. 실패해도 장치 전체로 자동 전환하지 않습니다.
+4. 대상 패드를 확인하고 오디오햅틱 시작을 누르세요. 전체 정지 또는 Esc로 Pad5Light의
+   모든 출력을 멈춥니다. 정리가 끝나면 출력을 바꾸세요. 정리가 실패하면 원래 패드의
+   연결을 확인하고 정리 재시도를 누르세요.
 
-DualSense · USB 유선
-게임을 닫고 일반 DualSense 한 대를 USB로 연결하세요. 오디오햅틱에서 모드를 고르세요.
-앱 오디오햅틱을 사용하려면 장치 전체에서 평소 듣는 스피커나 헤드셋을 직접 선택하세요.
-패드 자체의 재생 장치는 입력으로 선택하지 마세요.
+DualSense USB 유선
+게임을 닫고 일반 DualSense 한 대를 USB 데이터 케이블로 연결하세요.
+• 직접 연결에는 별도 드라이버가 필요 없습니다. 게임을 열기 전에 오디오햅틱을 시작하세요.
+• 가상 DualSense나 Xbox 호환은 튜토리얼에서 연결하기를 누르거나 홈에서 모드를 누르세요.
+  「선택만 적용」은 연결 없이 선택을 반영합니다. 가상 DualSense에는 usbip-win2와 HidHide가,
+  Xbox 호환에는 ViGEmBus가 필요합니다. Xbox에서 실물 패드를 숨길 때만 HidHide도 필요합니다.
+• 설치 전 작업을 저장하고 USB 전송을 마치세요. 누락된 구성품별 약관을 확인하고 검증이
+  실패하거나 발행자가 안내와 다르면 취소하세요. 가상 DualSense 드라이버 두 개가 모두
+  없으면 세 약관에 동의한 뒤 순서대로 설치합니다. Windows 관리자 승인은 두 번 뜰 수
+  있습니다. 안내가 나오면 Windows를 한 번 재시작한 뒤 홈에서 모드를 다시 누르세요.
+• 연결을 확인한 뒤 게임을 여세요. 앱 햅틱을 꺼도 리매핑과 게임 효과는 유지됩니다.
+  가상 DualSense의 앱 햅틱은 장치 전체만 지원합니다. 패드 스피커는 입력에서 제외하세요.
+  네이티브 햅틱은 설명서의 4채널 설정을 확인하세요. 잡음이 들리면 재생을 멈추고 Esc를 누르세요.
 
-• 직접연결은 별도 드라이버 없이 기본 버튼 배치를 사용합니다. 게임 실행 전에 오디오햅틱을 시작하세요.
-  다른 앱이 모터를 제어한다면 출력 설정 → 고급에서 직접연결 시작 시 햅틱 복귀를 끄세요.
-  기본으로 켜진 시작 복귀 요청이 일반 진동을 끊을 수 있습니다.
-• 가상듀얼센스모드 (리매핑)는 usbip-win2와 HidHide가 필요하며 실물 패드를 임시로 숨깁니다.
-  앱 오디오햅틱을 꺼도 지원 게임의 네이티브 햅틱·적응형 트리거·패드 스피커를 쓸 수 있습니다.
-  게임 기본 진동과 네이티브 햅틱은 각각 0~200%로 조절합니다. 100%가 원본이며 높이면 잘릴 수 있습니다.
-  네이티브 햅틱 신호는 0%에서도 우선합니다. 패드 스피커 음량(0~100%)은 헤드폰으로 전달되는
-  소리에도 적용될 수 있으니 낮게 시작하세요.
-• XBOX호환모드는 ViGEmBus로 Xbox 360 패드를 만듭니다. 중복 입력 방지를 위해 실물 패드를
-  숨길 때만 HidHide가 필요하며 매번 따로 확인합니다. 게임 진동은 0~100%로 조절합니다.
-  두 모터 명령만 받아 전용 햅틱이나 패드 스피커는 따로 조절할 수 없습니다.
+그 밖의 연결
+• Studio는 DS5Dongle-Studio 동글과 활성 프로필을 확인하세요.
+• Bridge와 Kitsune Input은 동글과 별개의 재생 장치가 필요합니다. 시작 전 설명서에서
+  호스트와 외부 앱 설정을 확인하세요. 다른 앱의 출력은 따로 정지하세요.
+• XInput은 재연결 후 슬롯을 확인하세요. SwitchLight는 Bluetooth로 연결하고 패드에 맞춰
+  리니어 또는 로터리를 고르세요.
+• APEX 6 Pro는 전용 2.4 GHz 수신기를 사용하세요. Space Station의 전역 및 게임별
+  X-Haptics를 끄세요. 게임 진동 혼합은 실험 기능입니다.
 
-가상 모드는 출력 설정 → DualSense 리맵 설정 → 드라이버 확인·설치를 열고,
-Xbox 모드는 앱의 드라이버 안내를 따르세요. 먼저 작업을 저장하고 USB 전송을 마치세요.
-앱에서 누락된 드라이버만 설치하고 드라이버별 약관과 VC++ 관련 조건을 각각 확인하고 동의하세요.
-검증이 실패하거나 관리자 승인 창의 발행자가 불분명하거나 안내와 다르면 취소하세요.
-설치 후 Windows를 직접 재시작하고 드라이버 상태를 다시 확인하세요.
-
-두 리매핑 모드는 안내에 동의하면 앱 오디오햅틱이 꺼진 상태로 연결됩니다. 연결을 확인한 뒤
-게임을 여세요. 입력 테스트로 버튼과 터치패드 스와이프를 확인하세요. 패드 버튼·키보드·마우스
-동작을 지정하고 터보·토글·프리셋을 쓸 수 있습니다. 오디오햅틱 시작·정지는 앱 효과만 바꿉니다.
-리매핑과 게임 진동은 유지됩니다. 모드를 바꾸려면 빨간 연결 해제를 누르고 정리가 끝날 때까지
-기다리세요. 앱을 다시 열면 해당 모드를 다시 눌러 연결하세요.
-
-네이티브 햅틱을 쓰려면 게임을 닫고 가상 DualSense를 연결한 상태에서 Windows 소리 → 재생 →
-새로 나타난 Wireless Controller → 구성 → 4채널(전면+후면)을 권장합니다. 변경 후 앱에서
-가상 패드를 다시 연결하세요. 실물과 구별하기 어려우면 그대로 두세요. 2채널에서도 입력과
-리매핑은 되지만 네이티브 햅틱은 약하거나 없을 수 있습니다. 잡음이 들리면 즉시 Esc를 누르고 재생을 멈추세요.
-
-APEX 6 Pro 표준판·PBZ·ZZZ·EVA Rei
-전용 2.4 GHz 동글을 연결하고 Space Station의 X-Haptics를 끄세요.
-출력 설정에서 수신기를 선택하세요. 새 설정은 게임 기본 진동 혼합(실험)이 켜져 있습니다.
-이전 버전에서 업데이트했다면 체크 상태를 확인하세요. 동글이 응답하지 않으면
-전체 정지를 누르고 정리가 끝난 뒤 혼합을 끄면 오디오만으로 다시 시작할 수 있습니다.
-
-DS5BridgeLight → 오디오햅틱
-Windows에서 동글 스피커를 활성화하고 기본 재생은 다른 장치로 설정하세요.
-게임 진동과 트리거 효과를 끄고 미러링·테스트·미리보기를 중지하세요.
-• DS5 Bridge 2.0.1은 DS 모드와 제어 연결이 필요한 단독 또는 Companion 병용을 고르세요.
-  패드와 USB 모드를 확인하세요. 햅틱을 켜고 게인을 100%로 맞추세요. 오디오 햅틱(Reactive)과
-  컨트롤러 무음은 끄세요. Companion의 버튼 리맵은 그대로 쓰셔도 됩니다.
-• Kitsune Input 병용은 Kitsune 앱 연결과 Pico 2 W, 일반 DualSense 한 대, 현재 호스트를 확인하세요.
-  일반 햅틱은 100%로 켜고 Stereo·Labs Audio Haptics·증폭·변환은 끄세요.
-  동글을 쓰는 다른 오디오 세션은 닫으세요. XSX는 미지원입니다. 리맵과 트리거는 Kitsune에서 관리하세요.
-두 병용 모드는 검증된 출력이 하나면 자동 선택합니다. 대상을 확인하고 오디오햅틱 시작을 누르세요.
-호스트 변경 전 Esc를 누르고 정리를 기다리세요. 재연결 후 다시 찾으세요. 다른 앱의 출력은 따로 멈추세요.
-
-그 밖의 출력
-• DS5Light는 Studio 동글을 선택하세요. Xbox 호환 모드는 앱의 드라이버 안내를 따르세요.
-• XInputLight는 재연결 후 패드 번호를 다시 확인하세요.
-• SwitchLight는 Bluetooth로 연결하고 Switch Pro 호환 진동 지원을 확인하세요.
-  패드에 맞춰 리니어나 로터리 모터를 선택하세요. 두 모드 모두 게임 소리로만 진동을 만듭니다.
-
-Guides / 설명서
-https://github.com/fnflwkd/Pad5Light/blob/main/docs/USER_GUIDE_EN.md
-https://github.com/fnflwkd/Pad5Light/blob/main/docs/USER_GUIDE_KO.md
+전체 사용 설명서
+https://github.com/fnflwkd/Pad5Light/blob/v2.0.0/docs/USER_GUIDE_KO.md

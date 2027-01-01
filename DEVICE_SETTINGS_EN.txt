@@ -1,0 +1,59 @@
+Pad5Light 2.0.0 | Studio dongle settings and profiles
+한국어 안내 → DEVICE_SETTINGS_KO.txt
+
+Use this guide with a Pico 2 W running DS5Dongle-Studio. If you plugged a DualSense directly into your PC, choose Connection → DualSense · Wired USB and skip the dongle settings.
+
+Read the device first
+
+1. Close your game and any other Studio portal. Stop audio haptics, Xbox mode and input testing. Apply pending mapping edits or keep a copy in a PC preset.
+2. Choose Connection → DS5Light · Studio · Pico 2 W, then open Studio. Select Read device and choose the intended dongle if several appear. A full read stops audio. Switching dongles reads the new device's settings.
+3. Check Connection, Current profile, RAM Audio Haptics and Changes at the top. Current profile identifies the active slot. Selecting another slot in the list leaves the active profile unchanged until you load it.
+
+Polling & timeout
+
+• Polling rate controls USB input reports to the PC. Choose 250 Hz, 500 Hz or Real-time. Real-time varies the interval. The Bluetooth report rate can differ.
+• Disconnect after sets an idle timeout of 5–60 minutes. Under Keep connected, select Never disconnect to disable the idle timeout.
+• Apply temporarily changes and reads back one option, keeping other edits and saved slots intact. Closing the app does not undo it. Read options again replaces pending option edits with the values on the device.
+• A polling change may require reconnecting USB. Save the current profile first to keep the change.
+• Select audio output chooses the four-channel DualSense output saved on the PC. Try automatic selection if the device name has changed.
+
+Controller type
+
+1. Select Read mode. Auto-detect follows the paired controller. You can also select DualSense or DualSense Edge. If an Edge appears as a standard DualSense, games may lose access to Edge-only buttons.
+2. Finish pending edits and Xbox recovery. Restore temporary mappings. Close your game and Studio portal, turn off audio and Xbox, then select Apply and reconnect. If you confirm, USB reconnects and controller input and audio briefly stop. Keep the dongle in the same port.
+3. Check the device and audio output after reconnection. The change affects current settings only. A power cycle or profile reload restores the saved value unless you save the change.
+
+Haptics
+
+Hover over a slider for guidance. After you read the dongle, releasing a slider requests a temporary change on the current device.
+
+• Overall haptics (Gain), 100–200%, affects both native game haptics and audio haptics.
+• Audio haptics (Intensity), 0–200%, controls vibration generated from sound. Adjust PC background suppression separately.
+• Trigger reduction, 0–10, applies to both triggers. A value of 10 requests the maximum reduction. Some effects may remain unchanged.
+
+Audio haptics cannot start when RAM Audio Haptics is OFF. To include game rumble, see the Mix requirements in XBOX_EN.txt. Switching off the PC filter leaves the dongle mode unchanged.
+
+Load & save profiles
+
+• To switch profiles, choose a saved slot and select Load profile. This replaces levels, device settings and active mappings together. Unsaved changes are lost. Check Current profile and the refreshed mappings.
+• If a PC game preset is pending, select Load on screen to review it or Discard to cancel. Loading it on screen leaves the dongle untouched. PC game presets, the PC presets in Remap and onboard slots are stored separately.
+• To save, stop audio and apply or discard pending button edits. Select Save current profile at the top and verify the slot number and name. Confirming overwrites the entire active slot under its existing name. Other slots stay unchanged.
+
+Saving applies the displayed polling rate, idle time, keep-connected setting, overall gain, audio haptics intensity and trigger reduction together. You can skip Apply temporarily for individual options. Apply controller type changes separately on their own tab.
+
+Before saving, the app backs up readable slot settings, trigger effects and current device values under %LOCALAPPDATA%\DS5Light\profile-backups. A failed backup or a detected device change blocks the save. The app verifies the applied values, sends the save command once and reads back the saved slot. Keep power and USB connected. If the operation fails partway through, read the device again to check what changed. The backup is for recovery reference and has no automatic restore button. Check the active slot and retained settings after cycling power.
+
+Full profile writes require Studio 1.42.0 or 1.43.0 with settings format 19, or 1.44.0 or 1.44.1 with format 19 or 20. Other combinations block a full save. Support for 1.45.0 with format 20 is limited to reading and temporarily switching the controller type. Use the Studio portal to save that setting. Pad5Light leaves firmware unchanged.
+
+Diagnostics
+
+• Studio → Diagnostics → Check status performs a read-only check. Without a Pico you can still see cached PC audio devices, recent processing statistics and Xbox status. Selecting a dongle adds device information and settings readback. PC queues and processing times cannot measure wireless packet loss or physical vibration latency.
+• Select Show or hide log, then Copy log. Review device identifiers and file paths before sharing.
+• Recover connection stops audio, Xbox and input testing, restores temporary mappings and reloads the last saved state of the current slot. Unapplied edits are discarded. Keep the original dongle connected. Once cleanup finishes, restart the features you want manually.
+• Settings, remapping and Xbox preflight wait up to three seconds for the shared device lock. Windows device calls and recovery can take longer. Let the current operation finish before rechecking.
+
+Related guides
+User guide  docs/USER_GUIDE_EN.md
+Remapping and recovery  REMAPPING_EN.md
+Xbox compatibility  XBOX_EN.txt
+Release page  https://github.com/fnflwkd/Pad5Light/releases/tag/v2.0.0

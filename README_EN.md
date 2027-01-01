@@ -1,166 +1,143 @@
 # Pad5Light
 
-**[Download for Windows](https://github.com/fnflwkd/Pad5Light/releases/latest)**　·　[한국어](README.md)　·　[User guide](docs/USER_GUIDE_EN.md)　·　[Release notes](CHANGELOG_EN.md)
+**[Download for Windows x64](https://github.com/fnflwkd/Pad5Light/releases/download/v2.0.0/Pad5Light-2.0.0-Windows-x64.zip)** · [User guide](docs/USER_GUIDE_EN.md) · [Release notes](CHANGELOG_EN.md) · [한국어](README.md)
 
-Some games rumble when you fire a weapon but give you no feedback when an explosion goes off nearby. Pad5Light turns game audio into controller vibration in real time. You can feel footsteps, gunfire and engine noise even in games that have no rumble support.
+Pad5Light **turns game audio into controller vibration in real time.** Feel footsteps, gunfire and explosions even in games with no rumble support. With one standard DualSense and a USB data cable, you can get started without a dongle or extra drivers.
 
-**With a DualSense, all you need to get started is a USB cable.** If you use a Studio dongle, choose **DS5Light** to keep using your existing profiles. Pad5Light also supports Bridge, XInput, Switch-compatible controllers and APEX 6 Pro.
+![Pad5Light Home showing the controller connection, audio source and haptic controls](docs/images/home-en.png)
 
-> **[What's new in 1.4.9](CHANGELOG_EN.md)**
->
-> - [DualSense over USB](#usb) offers Direct, Virtual DualSense and Xbox compatibility modes. Both virtual modes let you remap buttons and touchpad swipes.
-> - You can now [use Kitsune Input](#kitsune) alongside Pad5Light. In [Companion mode](#bridge), Pad5Light automatically selects the output when only one passes the checks.
-> - [APEX 6 Pro](#apex-6-pro) has better detection for the PBZ and ZZZ editions and handles delayed receiver responses more reliably.
+**[Pad5Light 2.0.0](https://github.com/fnflwkd/Pad5Light/releases/tag/v2.0.0)** · January 2, 2027 · Windows 10 version 1809 or later, or Windows 11 (64-bit)
 
-> **Free to use and modify.** To redistribute for free, preserve the notices and identify any changes and who made them. Selling Pad5Light or including any covered code in paid products or services requires **prior written permission** from the rights holder. [License](LICENSE_EN.txt) · [Examples](DISTRIBUTION_POLICY_KO.md#english)
+- Redesigned the user interface
+- Added Tutorial mode
+- Fixed minor bugs and improved stability
 
 ## Get started
 
-1. Open the [latest release](https://github.com/fnflwkd/Pad5Light/releases/latest) and download [Pad5Light-1.4.9-Windows-x64.zip](https://github.com/fnflwkd/Pad5Light/releases/download/v1.4.9/Pad5Light-1.4.9-Windows-x64.zip) under **Assets**.
-2. Extract the whole ZIP to a new folder and run **Pad5Light.exe**. Keep the `_internal` folder next to it.
-3. Find your setup in the table below and choose the matching output. For [DualSense over USB](#usb) or [Bridge](#bridge), also choose a mode under **Audio haptics**.
-4. Choose **Whole device** and select the speakers or headset you use for game audio. Check the output device and select **Start audio haptics**.
+1. Extract all of [Pad5Light-2.0.0-Windows-x64.zip](https://github.com/fnflwkd/Pad5Light/releases/download/v2.0.0/Pad5Light-2.0.0-Windows-x64.zip) to a new folder and run **Pad5Light.exe**. Keep the `_internal` folder next to it.
+2. In **Tutorial**, choose **Set up for the first time**. Pick your controller and connection to see the available features and what you need. If you already know which mode to use, choose **Quick start**.
+3. Choose **Device audio**, then **Apply and open Home**. For a [virtual controller over USB](#usb), close the game and choose **Connect** or **Apply only** instead.
+4. Check the controller or receiver under **Connection**. On **Home**, select the speakers or headset you use for game audio and choose **Start audio haptics**. Check **Active output** and start with low settings. In Direct mode on a DualSense, start audio haptics before launching the game.
 
-Pad5Light runs on **64-bit Windows 10 and 11**. Available features and vibration strength may vary by game, controller and firmware. Start at a low setting. Press **Esc** in the Pad5Light window to stop all output and check that vibration stops. Wait for cleanup before starting another output.
+![The Tutorial screen with Set up for the first time and Quick start](docs/images/tutorial-en.png)
+
+Skipped the tutorial? Open **Connection → Controller & connection** to select a controller. Choose **Tutorial** at the top of the window to run through setup again.
+
+> **To stop all output, select Stop all** at the top of the window. You can also press **Esc** in the main window. When assigning keys, Esc is treated as a key assignment, so use the button. Wait for vibration to stop and cleanup to finish before starting another output.
 
 ## Choose an output
 
-| Your controller | Output in Pad5Light | Connection |
-|---|---|---|
-| One standard DualSense | [DualSense · Wired USB](#usb) | Connect to your PC with a USB data cable |
-| DualSense + DS5Dongle-Studio | [DS5Light](#studio) | Pair with the Studio dongle |
-| DualSense + DS5 Bridge | [DS5BridgeLight](#bridge) | Pair with the Bridge dongle |
-| Standard DualSense + Kitsune Input | [DS5BridgeLight → With Kitsune Input](#kitsune) | Pair with a Pico 2 W running Kitsune |
-| Xbox-compatible controller, APEX 5, VADER 5 Pro and others | [XInputLight](#xinputlight) | Any connection that supports XInput vibration in Windows |
-| Switch Pro-compatible controller with linear actuators | [SwitchLight · Linear](#switchlight) | Bluetooth in Switch mode |
-| Switch Pro-compatible controller with rotary motors | [SwitchLight · Rotary](#switchlight) | Bluetooth in Switch mode |
-| Flydigi APEX 6 Pro and supported editions | [APEX 6 Pro](#apex-6-pro) | Dedicated 2.4 GHz receiver |
+Pad5Light runs one output at a time. Available features depend on your connection and controller firmware.
 
-Only one output runs at a time. The connection determines which features you can use. For example, to mix game rumble on an APEX 6 Pro, connect its dedicated receiver and select **APEX 6 Pro**.
+| Your controller | Choose under Connection | What to check |
+|---|---|---|
+| One standard DualSense | [DualSense · Wired USB](#usb) | USB data cable and controller playback device enabled |
+| DualSense + DS5Dongle-Studio | [DS5Light · Studio](#studio) | Paired controller and Studio profile |
+| DualSense + DS5 Bridge | [DS5BridgeLight · Bridge](#bridge) | With Companion or Standalone |
+| Standard DualSense + Kitsune Input | [DS5BridgeLight → With Kitsune Input](#kitsune) | Dedicated Pico 2 W running Kitsune |
+| Xbox-compatible controller, APEX 5, VADER 5 Pro and others | [XInputLight](#xinputlight) | XInput rumble support in Windows and the correct slot |
+| Switch Pro-compatible controller | [SwitchLight · Linear or Rotary](#switchlight) | Bluetooth connection and motor type |
+| Flydigi APEX 6 Pro and supported editions | [APEX 6 Pro · Dedicated receiver](#apex-6-pro) | Dedicated 2.4 GHz receiver, edition and device ID |
 
 ## Choose what drives the vibration
 
-**To feel just the game**, launch it first. With output stopped, choose **Selected game only → Refresh** and select the game executable rather than its launcher. This keeps voice chat and browser audio out of the mix. Per-game capture requires Windows build 20348 or later and is unavailable in **Virtual DualSense** mode.
-
-**To use everything you hear**, choose **Whole device** and select your speakers or headset. This is the option to use on standard Windows 10 builds. Notifications and other apps can also trigger vibration.
-
-Leave channel selection on **Automatic (recommended)** to detect stereo, 5.1 or 7.1 each time you start. If the direction feels wrong or some effects are missing, check the game's audio settings, stop output and try selecting the channel layout manually.
+- **Device audio** uses everything played through one device, including notifications and voice chat. **Automatic** checks your default Windows playback device when you start. Use Device audio on standard Windows 10 builds.
+- For **Game only**, stop audio haptics and launch the game. Select **Refresh game list** and choose the game executable. This requires Windows build 20348 or later and the capture helper. If capture fails, the app will not switch to Device audio automatically. **Virtual DualSense supports Device audio only.**
+- In **Advanced → Capture & channels**, check the stereo, 5.1 or 7.1 layout and channel mix. Start with automatic selection. If some effects are missing, compare the layout with the game's audio settings.
 
 ## Tune the feel
 
-Replay a short scene with quiet footsteps followed by a gunshot. Change one setting at a time so you can tell what helped.
+Hover over a control label or slider on Home for tips. Replay a short scene with quiet footsteps followed by gunfire. Adjust one setting at a time so you can tell what helped.
 
 | What you feel | What to try |
 |---|---|
-| The controller buzzes through dialogue or music | Turn on the **PC suppression filter** and raise it gradually. New setups start at 55%. |
-| The detail is there but everything feels faint | Raise **Gain** to increase overall strength. |
-| You want less vibration from the soundtrack | Lower **Intensity** to reduce the audio-derived effect. |
-| Explosions feel strong but footsteps disappear | Lower the **strength curve exponent**. Raise it to tame background vibration. Available on XInputLight, both SwitchLight modes and APEX 6 Pro. |
+| The controller buzzes through music or engine noise | Turn on **Background suppression** and raise it gradually. New setups start at 55%. |
+| You can tell effects apart but everything feels faint | Raise **Haptic strength (Gain)**. |
+| Vibration from game audio feels too strong | Lower **Sensitivity (Intensity)**. In Mix, the original audio can still produce vibration at 0%. |
+| Explosions feel strong but footsteps disappear | Try a **Strength curve** below 1. Go above 1 to reduce faint background vibration. Available on XInputLight, SwitchLight and APEX 6 Pro. |
 
-Turning off the PC filter still lets audio reach the controller. Choose **Stop audio haptics** to stop vibration from sound or press **Esc** to stop all Pad5Light output.
+Turning off the filter leaves audio haptics running. Select **Stop audio haptics** to stop vibration from sound. Both virtual USB modes keep game rumble and remapping active.
 
-Focus the **Gain** slider and press an arrow key to change the value by one percentage point. In a narrow window, hover over **Input** at the top or focus it with Tab to check the capture source.
-
-## Controller setup
+## Controller setup and features
 
 <a id="usb"></a>
 
 ### DualSense over USB
 
-Close the game and connect one standard DualSense to your PC. Open **DualSense · Wired USB → Audio haptics** and choose a mode.
+Close the game and connect one standard DualSense to your PC. Leave the controller playback device enabled and play game audio through your usual speakers or headset.
 
-| What you want to do | Mode in Pad5Light | Required drivers |
+| Mode on Home | What you can use | Required drivers |
 |---|---|---|
-| Feel game audio with the usual button layout | **Direct** | No additional drivers |
-| Remap buttons and keep DualSense effects | **Virtual DualSense (Remapping)** | usbip-win2 and HidHide |
-| Play a game that only accepts Xbox controllers | **Xbox compatibility (Remapping)** | ViGEmBus. Add HidHide only if you hide the physical controller to prevent duplicate input. |
+| **Direct** | Audio haptics with the usual button layout | No extra drivers |
+| **Virtual DualSense** | Game rumble, native haptics, adaptive triggers, controller speaker and remapping | usbip-win2 and HidHide |
+| **Xbox mode** | Xbox 360 controller compatibility, game rumble and remapping | ViGEmBus. Add HidHide only if you hide the physical controller. |
 
-**Direct** works best if you start audio haptics before launching the game. Adjust **Gain** and **Intensity** to change strength and sensitivity. If another app controls rumble, turn off **Restore haptics on Direct start** in **Output settings**. The restore request can interrupt rumble from that app.
+In **Direct** mode, Pad5Light yields when the game uses controller audio. If another app controls rumble on the same controller, turn off **Restore haptics on Direct start** in **Advanced → Device**. The restore request can interrupt rumble already in progress.
 
-**Virtual DualSense** requires two drivers. Open **Output settings → DualSense remap setup → Check and install drivers** to install any that are missing. Adjust game rumble and native haptics independently from **0 to 200%**. The controller speaker has its own volume control. You can add audio haptics to game rumble. When the game sends native haptics, they take priority. For native haptics, we recommend setting the virtual controller to **four channels (front and rear)** in Windows sound settings.
+For **Virtual DualSense or Xbox mode**, choose **Connect** in the tutorial or click the mode on Home. **Apply only** applies your choices without installing drivers or connecting.
 
-**Xbox compatibility** presents an Xbox 360 controller to the game. Adjust game rumble from **0 to 100%** and add audio haptics if you like.
+1. Pad5Light checks for required drivers when you connect. If prompted, review the licenses and publisher. If both Virtual DualSense drivers are missing, review and accept the three separate terms in one window to install the drivers in sequence. Windows may ask for administrator approval for each installer.
+2. Once both drivers are installed, restart Windows once, then select the same mode on Home. Virtual DualSense uses HidHide to hide the physical controller during the connection. For native haptics, set the virtual controller to four channels in Windows sound settings and reconnect.
+3. Open **Remap** to assign controller buttons, keystrokes or mouse actions to buttons and touchpad swipes. Turbo, toggle and PC presets are also available. To add vibration from sound, select **Start audio haptics** separately on Home.
 
-Both virtual modes connect with Pad5Light's audio haptics off. Under **Remapping**, assign controller buttons, keyboard keys or mouse actions to buttons and touchpad swipes. You can also use turbo, toggle and remapping presets.
+In Virtual DualSense mode you can adjust game rumble and native haptics independently from 0 to 200% and set the speaker volume separately. When a game sends native haptics, they take priority. Xbox mode offers game rumble from 0 to 100% and does not pass through DualSense-specific effects.
 
-- **To add vibration from sound**, choose **Whole device**, select your speakers or headset instead of the controller and choose **Start audio haptics**.
-- **Stop audio haptics** keeps remapping and game rumble active. In Virtual DualSense mode, supported games can still use **native haptics, adaptive triggers and the controller speaker**.
-- **To change modes**, use the red **Disconnect** button and wait for cleanup. After reopening Pad5Light, select your mode again to reconnect.
+To switch modes, close the game, select **Disconnect** and wait for cleanup. To review or remove drivers, open **Diagnostics → Driver setup → Remove drivers…**. Other apps may share these drivers, so remove only those you no longer need. [USB connections and driver setup](docs/USER_GUIDE_EN.md#usb)
 
-[USB connections, driver installation and remapping](docs/USER_GUIDE_EN.md#usb)
+### XInputLight
+
+Use the two rumble motors of a controller that supports XInput vibration in Windows. Connect an APEX 5 or VADER 5 Pro with its dedicated 2.4 GHz receiver. Under **Connection → XInput slot**, Pad5Light selects a single verified controller automatically. If several are connected or you have reconnected one, select **Rescan** and check the slot. This output does not mix game rumble or control Flydigi triggers.
+
+### SwitchLight
+
+Put the controller in Switch mode and pair it over Bluetooth in Windows. Choose **Linear** for linear actuators or **Rotary** for rotating motors. Select **Refresh devices** and choose the controller. It must support Switch Pro rumble commands. Vibration strength and feel vary by model.
 
 ### APEX 6 Pro
 
-Use the dedicated 2.4 GHz receiver for the standard model or the **Phantom Blade Zero (PBZ)**, **Zenless Zone Zero (ZZZ)** and **Evangelion Ayanami Rei (EVA Rei)** editions. The regular APEX 6, wired USB and Bluetooth are outside the scope of this output.
+Use the dedicated 2.4 GHz receiver for the standard model or the Phantom Blade Zero (PBZ), Zenless Zone Zero (ZZZ) and Evangelion Ayanami Rei (EVA Rei) editions. This output excludes the regular APEX 6, wired USB and Bluetooth.
 
-1. Disable **X-Haptics** in both the global and per-game settings in Space Station.
-2. In **APEX 6 Pro → Output settings**, refresh the device list. Check the model and the last digits of the device ID before selecting the receiver.
-3. Enable vibration in the game and check **Mix game rumble (experimental)**. You will get the game's own impacts alongside vibration generated from sound. Clear the checkbox for audio haptics alone.
+1. Turn off global and per-game **X-Haptics** in Space Station.
+2. Under **Connection**, select **Refresh devices**. Match the edition and last digits of the device ID before choosing the controller.
+3. Turn on **Mix game rumble (experimental)** to add vibration from sound to the game's own effects. Mixing is on for new setups. Older settings with no mixing preference load with mixing off.
 
-**Mixing is on for new setups.** Upgrades keep your saved settings and game slots. If an older profile has no mixing preference, mixing stays off until you check the box. **Reset Audio Haptics and mixing** also resets this output's audio settings.
-
-When mixing is on, your saved **Gain** also applies to game rumble. The default is 130%. **Intensity**, the strength curve and grip boost affect audio haptics only. You can still feel game rumble at zero Intensity.
-
-Grip boost starts at **150%**. Try 100% for more contrast between small effects and heavy impacts, or 200% if vibration feels weak. The maximum is 300%. Higher settings can make background noise more noticeable.
-
-Edition support and mixing are experimental. The receiver can pick up rumble from other apps even when you capture a single game. If mixing fails to start, press **Esc**, wait for cleanup to finish, then disable mixing and restart for audio only. [Troubleshooting APEX 6 Pro connections](docs/USER_GUIDE_EN.md#apex-6-pro)
+When mixing is on, Gain (130% by default) also affects game rumble. Sensitivity, Strength curve and Grip boost (150% by default, range 100–300%) affect audio haptics only. You may also feel rumble from other apps. Edition support and mixing are experimental. If mixing fails, select **Stop all**, wait for cleanup, then disable mixing and try again. [Troubleshooting APEX 6 Pro](docs/USER_GUIDE_EN.md#apex-6-pro)
 
 ### Studio
 
-If you are new to **DS5Dongle-Studio**, follow the [Studio setup guide](SETUP.md) to save profiles to the dongle. The `studio-presets` folder in the ZIP contains two examples. Back up your own slots before importing either profile.
+Follow the [Studio setup guide](SETUP.md) to check your DS5Dongle-Studio dongle and profile. Back up your own profiles before importing examples from the `studio-presets` folder in the ZIP. Choose **Audio Haptics** for vibration from sound or **DS Native** for the game's DualSense haptics. Stop Pad5Light output before switching slots.
 
-- **Audio Haptics** turns game audio into vibration.
-- **DS Native** is for games that provide their own DualSense haptics. Stop Pad5Light and activate the corresponding slot in Studio.
+Use **Remap** to set up buttons, left and right touchpad clicks and swipes separately. To connect in Studio Xbox compatibility mode, turn on the **Xbox** switch on Home. This requires firmware 1.42 or later, ViGEmBus and HidHide.
 
-Use the **Remapping** tab to assign button actions, set separate left and right touchpad clicks and bind swipes. Check the results in the input test. If a game only recognizes Xbox controllers, try **Xbox compatibility mode**. The app walks you through any required drivers.
-
-[Device settings](DEVICE_SETTINGS_KO.txt) · [Buttons, swipes and gyro](REMAPPING_KO.md#english-guide) · [Xbox compatibility](XBOX_KO.txt#L101)
+[Device settings](DEVICE_SETTINGS_EN.txt) · [Buttons, swipes and gyro](REMAPPING_EN.md) · [Xbox compatibility](XBOX_EN.txt)
 
 ### Bridge
 
-Keep your **DS5 Bridge Companion** button mappings while Pad5Light handles audio haptics. **With Companion** is the initial selection. The setup below is for a standard DualSense.
+Choose **DS5BridgeLight → With Companion** to manage button mappings in Companion while Pad5Light sends audio haptics. These steps cover one standard DualSense and Bridge 2.0.1.
 
-| Companion setting | Value |
-|---|---|
-| Haptics Enabled | On |
-| Haptics gain | 100% |
-| Audio Haptics / Reactive | Off |
-| Controller Quiet | Off |
-
-Disable in-game rumble and trigger effects. Stop mirroring and Trigger Lab previews. Keep the Bridge speaker enabled in Windows and play the game through your usual speakers or headset. In **With Companion** mode, Pad5Light automatically selects the output if only one passes the checks. Verify the USB mode and output device, then select **Start audio haptics**. Adjust strength with Gain in Pad5Light.
-
-For **DS5 Bridge 2.0.1** without Companion, choose **Standalone**. A speaker listed in Windows cannot confirm that the controller received haptics. [Firmware, USB modes and connection details](docs/USER_GUIDE_EN.md#bridge)
+- In Companion, turn on **Haptics Enabled** and set gain to **100%**. Turn off **Audio Haptics**, **Reactive** and **Controller Quiet**. Disable game rumble, trigger effects, mirroring and Trigger Lab previews.
+- Keep the Bridge speaker enabled in Windows. Use your regular speakers or headset for default playback and audio capture. Pad5Light selects a single verified output automatically. Check the USB mode and output device before starting.
+- Without Companion, select **Standalone** and verify the DS host and controller connection. [Bridge firmware and USB modes](docs/USER_GUIDE_EN.md#bridge)
 
 <a id="kitsune"></a>
 
 ### Kitsune Input
 
-Use a Pico 2 W running Kitsune and one standard DualSense. Select **DS5BridgeLight · Bridge → Audio haptics → With Kitsune Input**. Pad5Light sends audio haptics while Kitsune handles controls, remapping and triggers.
+Connect one standard DualSense and a dedicated Pico 2 W running Kitsune. Select **DS5BridgeLight → With Kitsune Input**. Manage buttons and triggers in Kitsune. Enable regular haptics at 100% and turn off **Stereo**, **Labs Audio Haptics**, boost and conversion. Check the controller connection, USB mode and output device before each start. [Kitsune setup and supported modes](docs/USER_GUIDE_EN.md#kitsune)
 
-In Kitsune, enable regular haptics at 100% and turn off **Stereo**, **Labs Audio Haptics**, boost and conversion. Set your speakers or headset as the default playback device in Windows. Before each start, check the controller connection and USB mode in Kitsune and the output device in Pad5Light. [Kitsune setup and supported modes](docs/USER_GUIDE_EN.md#kitsune)
+## Game presets and troubleshooting
 
-### XInputLight
-
-This output drives the two rumble motors of a controller that supports XInput vibration in Windows. For APEX 5 and VADER 5 Pro, use the dedicated 2.4 GHz receiver. The XInput slot can change after reconnecting. Check the slot and controller before starting again. This mode does not mix game rumble or control Flydigi triggers.
-
-### SwitchLight
-
-Put the controller in Switch mode and pair it over Bluetooth in Windows. Select **Linear** or **Rotary** according to the motor type in the manufacturer's specifications. Both modes generate vibration from audio. How the effects feel depends on the controller.
-
-## Save a setup for each game
-
-For a racing game, try stronger suppression to keep steady engine noise in check. For an action game, adjust the curve to bring out small effects. Save each setup to a separate **game preset** and link its slot to the game executable. Loading a slot also restores the output selection and its settings. Saving a profile to the Studio dongle is a separate step.
-
-Selecting a slot during playback leaves the current output running. To apply a preset, press **Esc** to stop all output, then select **Load**. Check the output and connection before choosing **Start audio haptics**. If you see **Check field**, correct the value and check your output selection before starting.
-
-- **Battery** readings depend on the controller. A dash means the level is unavailable.
-- **Dark mode** takes effect immediately. Choose **Language / 언어 → English** and reopen the app to change languages. In a narrow window, look in the top menu. Some controls still use Korean labels.
-- **If vibration cuts out**, see [XInputLight diagnostics](docs/USER_GUIDE_EN.md#xinput) or [SwitchLight and APEX error logs](docs/USER_GUIDE_EN.md#switchlight--apex-6-pro). When [reporting a problem](https://github.com/fnflwkd/Pad5Light/issues), include the model, connection, game and whether the buttons stopped responding too. Review the exported log before sharing it.
+- In **Presets**, choose a slot, enter a name and select **Save current**. You can save up to 12 game presets on your PC. Select **Link** to associate one with an executable. It applies the next time you select that game. Check the output and controller after loading a preset, then start audio haptics. Save mappings and Studio dongle profiles separately.
+- Open **Settings** to enable dark mode, skip the tutorial on startup or choose when to minimize to the tray. Active output continues while the app is hidden. After changing **Language**, exit the app and reopen it.
+- A dash for **Battery** means a reading is unavailable. Reporting and refresh timing depend on the controller.
+- If cleanup is unconfirmed, keep the original controller and dongle connected and retry cleanup in **Diagnostics**. [XInputLight diagnostics](docs/USER_GUIDE_EN.md#xinput) · [SwitchLight and APEX error logs](docs/USER_GUIDE_EN.md#switchlight--apex-6-pro)
+- When [reporting an issue](https://github.com/fnflwkd/Pad5Light/issues), include the controller model, connection, game and whether button input stopped too. Review the contents of any logs before sharing them.
 
 ## License and source availability
 
+**Free to use and modify.** To redistribute for free, preserve the notices and identify any changes and who made them. Selling Pad5Light or including any covered code in paid products or services requires **prior written permission** from the rights holder. [License](LICENSE_EN.txt) · [Examples](DISTRIBUTION_POLICY_KO.md#english)
+
 Copyright © 2026 fnflwkd for original Pad5Light contributions. A compatibility discussion or test file does not by itself authorize paid integration. Earlier distributions retain their accompanying terms.
 
-This repository provides guides and licensing information. Future application source will be kept private. The 1.4.7 files and terms remain unchanged. The Windows ZIP includes the matching source for Studio-derived MPL-2.0 files. [Sources and third-party notices](SOURCES.md) · [Korean license](LICENSE.txt)
+This repository provides guides and licensing information. Application source is maintained privately. The 1.4.7 files and terms remain unchanged. The Windows ZIP includes the matching source for Studio-derived MPL-2.0 files. [Sources and third-party notices](SOURCES.md) · [Korean license](LICENSE.txt)
 
-[Full user guide](docs/USER_GUIDE_EN.md) · [Distribution guide](DISTRIBUTION_POLICY_KO.md#english)
+[Latest release](https://github.com/fnflwkd/Pad5Light/releases/latest) · [Full user guide](docs/USER_GUIDE_EN.md) · [Distribution guide](DISTRIBUTION_POLICY_KO.md#english)
